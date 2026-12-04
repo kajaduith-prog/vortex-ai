@@ -1,6 +1,6 @@
 import { useEffect } from 'react';
 import { useNavigate, Link } from 'react-router-dom';
-import { SignIn, SignUp, useAuth as useClerkAuth } from '@clerk/clerk-react';
+import { SignIn, SignUp, useAuth as useClerkAuth } from '@clerk/react';
 import { VortexBackground, VortexLogo, PulseDot } from '@/components/VortexFX';
 
 export default function Auth() {
@@ -29,7 +29,7 @@ export default function Auth() {
         </div>
 
         <div className="flex justify-center">
-          {isSignUp ? <SignUp afterSignUpUrl="/dashboard" afterSignInUrl="/dashboard" /> : <SignIn afterSignInUrl="/dashboard" />}
+          {isSignUp ? <SignUp fallbackRedirectUrl="/dashboard" /> : <SignIn fallbackRedirectUrl="/dashboard" />}
         </div>
 
         <p className="mt-6 text-center text-sm text-slate-400">

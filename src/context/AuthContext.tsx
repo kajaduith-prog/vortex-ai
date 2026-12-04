@@ -6,12 +6,13 @@ import {
   useCallback,
   type ReactNode,
 } from 'react';
-import { useAuth as useClerkAuth, useUser } from '@clerk/clerk-react';
+import { useAuth as useClerkAuth, useUser } from '@clerk/react';
 import { syncUser, fetchMe, type Profile } from '@/lib/api';
 
 type AuthState = {
   profile: Profile | null;
   loading: boolean;
+  error: string | null;
   getToken: () => Promise<string | null>;
   refreshProfile: () => Promise<void>;
   signOut: () => Promise<void>;
@@ -20,6 +21,7 @@ type AuthState = {
 const AuthContext = createContext<AuthState>({
   profile: null,
   loading: true,
+  error: null,
   getToken: async () => null,
   refreshProfile: async () => {},
   signOut: async () => {},
@@ -30,6 +32,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   const { user } = useUser();
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState<string | null>(null);
 
   const getToken = useCallback(async () => {
     if (!clerk.isSignedIn) return null;
@@ -37,6 +40,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clerk]);
 
   const refreshProfile = useCallback(async () => {
+    setError(null);
     if (!clerk.isSignedIn || !clerk.sessionId) {
       setProfile(null);
       return;
@@ -56,6 +60,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
         setProfile(p);
       } catch {
         setProfile(null);
+        setError('Your sign-in succeeded, but the app could not finish setting up your account. Please check the deployment settings and try again.');
       }
     }
   }, [clerk, user]);
@@ -73,7 +78,7 @@ export function AuthProvider({ children }: { children: ReactNode }) {
   }, [clerk]);
 
   return (
-    <AuthContext.Provider value={{ profile, loading, getToken, refreshProfile, signOut }}>
+    <AuthContext.Provider value={{ profile, loading, error, getToken, refreshProfile, signOut }}>
       {children}
     </AuthContext.Provider>
   );

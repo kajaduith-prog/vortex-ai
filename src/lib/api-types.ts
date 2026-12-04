@@ -1,4 +1,4 @@
-import { useAuth as useClerkAuth } from '@clerk/clerk-react';
+import { useAuth as useClerkAuth } from '@clerk/react';
 
 export type Profile = {
   id: string;

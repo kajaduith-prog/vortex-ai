@@ -1,4 +1,3 @@
-import { useAuth as useClerkAuth } from '@clerk/clerk-react';
 import type { Profile, AppSettings, AdminUser } from './api-types';
 
 async function api<T>(path: string, options: RequestInit & { token?: string | null } = {}): Promise<T> {
