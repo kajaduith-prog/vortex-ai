@@ -1,4 +1,4 @@
-import { Show, SignInButton, UserButton, SignIn, SignUp } from '@clerk/react';
+import { Show, SignInButton, UserButton, SignIn, SignUp } from '@clerk/clerk-react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import Landing from '@/pages/Landing';
