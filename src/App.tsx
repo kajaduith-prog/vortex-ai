@@ -1,0 +1,61 @@
+import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
+import { AuthProvider, useAuth } from '@/context/AuthContext';
+import Landing from '@/pages/Landing';
+import Auth from '@/pages/Auth';
+import Dashboard from '@/pages/Dashboard';
+import Chat from '@/pages/Chat';
+import Agent from '@/pages/Agent';
+import Liquidity from '@/pages/Liquidity';
+import Images from '@/pages/Images';
+import VideoEditor from '@/pages/VideoEditor';
+import Crypto from '@/pages/Crypto';
+import DeepSearch from '@/pages/DeepSearch';
+import Settings from '@/pages/Settings';
+import Admin from '@/pages/Admin';
+
+function RequireAuth({ children }: { children: React.ReactNode }) {
+  const { profile, loading } = useAuth();
+  if (loading) {
+    return (
+      <div className="flex min-h-screen items-center justify-center">
+        <span className="h-8 w-8 animate-spin rounded-full border-2 border-cyan-500 border-t-transparent" />
+      </div>
+    );
+  }
+  if (!profile) return <Navigate to="/login" replace />;
+  return <>{children}</>;
+}
+
+export default function App() {
+  return (
+    <BrowserRouter>
+      <AuthProvider>
+        <Routes>
+          <Route path="/" element={<Landing />} />
+          <Route path="/login" element={<Auth />} />
+          <Route path="/signup" element={<Auth />} />
+          <Route
+            path="/dashboard"
+            element={
+              <RequireAuth>
+                <Dashboard />
+              </RequireAuth>
+            }
+          >
+            <Route index element={<Chat />} />
+            <Route path="chat" element={<Chat />} />
+            <Route path="agent" element={<Agent />} />
+            <Route path="liquidity" element={<Liquidity />} />
+            <Route path="images" element={<Images />} />
+            <Route path="video" element={<VideoEditor />} />
+            <Route path="crypto" element={<Crypto />} />
+            <Route path="search" element={<DeepSearch />} />
+            <Route path="settings" element={<Settings />} />
+            <Route path="admin" element={<Admin />} />
+          </Route>
+          <Route path="*" element={<Navigate to="/" replace />} />
+        </Routes>
+      </AuthProvider>
+    </BrowserRouter>
+  );
+}
