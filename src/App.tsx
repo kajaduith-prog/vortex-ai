@@ -1,3 +1,4 @@
+import { SignedIn, SignedOut, SignInButton, UserButton } from '@clerk/react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import Landing from '@/pages/Landing';
@@ -30,6 +31,21 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        
+        {/* Clerk Floating Header - Safe for all pages */}
+        <header style={{ position: 'fixed', top: '16px', right: '16px', zIndex: 9999, display: 'flex', gap: '10px', alignItems: 'center' }}>
+          <SignedOut>
+            <SignInButton mode="modal">
+              <button className="bg-cyan-500 hover:bg-cyan-600 text-white px-4 py-2 rounded-md font-medium transition-colors">
+                Sign In with Clerk
+              </button>
+            </SignInButton>
+          </SignedOut>
+          <SignedIn>
+            <UserButton afterSignOutUrl="/" />
+          </SignedIn>
+        </header>
+
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login" element={<Auth />} />
