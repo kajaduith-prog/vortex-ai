@@ -6,7 +6,7 @@ import {
   useCallback,
   type ReactNode,
 } from 'react';
-import { useAuth as useClerkAuth, useUser } from '@clerk/react';
+import { useAuth as useClerkAuth, useUser } from '@clerk/clerk-react';
 import { syncUser, fetchMe, type Profile } from '@/lib/api';
 
 type AuthState = {
