@@ -75,8 +75,8 @@ export default function App() {
           <Route path="/" element={<Landing />} />
           
           {/* Clerk's built-in Login and Signup pages */}
-          <Route path="/login/*" element={<SignIn routing="path" path="/login" fallbackRedirectUrl="/dashboard" />} />
-          <Route path="/signup/*" element={<SignUp routing="path" path="/signup" fallbackRedirectUrl="/dashboard" />} />
+          <Route path="/login/*" element={<SignIn routing="path" path="/login" forceRedirectUrl="/dashboard" signUpForceRedirectUrl="/dashboard" />} />
+          <Route path="/signup/*" element={<SignUp routing="path" path="/signup" forceRedirectUrl="/dashboard" signInForceRedirectUrl="/dashboard" />} />
           
           <Route
             path="/dashboard"

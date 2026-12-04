@@ -28,24 +28,30 @@ const AuthContext = createContext<AuthState>({
 });
 
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const clerk = useClerkAuth();
+  const {
+    isSignedIn,
+    sessionId,
+    getToken: getClerkToken,
+    signOut: signOutClerk,
+  } = useClerkAuth();
   const { user } = useUser();
+  const email = user?.primaryEmailAddress?.emailAddress ?? 'unknown';
   const [profile, setProfile] = useState<Profile | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
 
   const getToken = useCallback(async () => {
-    if (!clerk.isSignedIn) return null;
-    return clerk.getToken();
-  }, [clerk]);
+    if (!isSignedIn) return null;
+    return getClerkToken();
+  }, [getClerkToken, isSignedIn]);
 
   const refreshProfile = useCallback(async () => {
     setError(null);
-    if (!clerk.isSignedIn || !clerk.sessionId) {
+    if (!isSignedIn || !sessionId) {
       setProfile(null);
       return;
     }
-    const token = await clerk.getToken();
+    const token = await getClerkToken();
     if (!token) {
       setProfile(null);
       return;
@@ -56,26 +62,26 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     } catch {
       // First load: profile row doesn't exist yet — create it.
       try {
-        const p = await syncUser(token, user?.primaryEmailAddress?.emailAddress ?? 'unknown');
+        const p = await syncUser(token, email);
         setProfile(p);
       } catch {
         setProfile(null);
         setError('Your sign-in succeeded, but the app could not finish setting up your account. Please check the deployment settings and try again.');
       }
     }
-  }, [clerk, user]);
+  }, [email, getClerkToken, isSignedIn, sessionId]);
 
   useEffect(() => {
     (async () => {
       await refreshProfile();
       setLoading(false);
     })();
-  }, [refreshProfile, clerk.isSignedIn]);
+  }, [refreshProfile]);
 
   const signOut = useCallback(async () => {
-    await clerk.signOut();
+    await signOutClerk();
     setProfile(null);
-  }, [clerk]);
+  }, [signOutClerk]);
 
   return (
     <AuthContext.Provider value={{ profile, loading, error, getToken, refreshProfile, signOut }}>
