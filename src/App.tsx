@@ -1,8 +1,7 @@
-import { SignedIn, SignedOut, SignInButton, UserButton } from '@clerk/react';
+import { Show, SignInButton, UserButton, SignIn, SignUp } from '@clerk/react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import Landing from '@/pages/Landing';
-import Auth from '@/pages/Auth';
 import Dashboard from '@/pages/Dashboard';
 import Chat from '@/pages/Chat';
 import Agent from '@/pages/Agent';
@@ -32,24 +31,27 @@ export default function App() {
     <BrowserRouter>
       <AuthProvider>
         
-        {/* Clerk Floating Header - Safe for all pages */}
+        {/* Floating Clerk Header */}
         <header style={{ position: 'fixed', top: '16px', right: '16px', zIndex: 9999, display: 'flex', gap: '10px', alignItems: 'center' }}>
-          <SignedOut>
+          <Show when="signed-out">
             <SignInButton mode="modal">
               <button className="bg-cyan-500 hover:bg-cyan-600 text-white px-4 py-2 rounded-md font-medium transition-colors">
                 Sign In with Clerk
               </button>
             </SignInButton>
-          </SignedOut>
-          <SignedIn>
+          </Show>
+          <Show when="signed-in">
             <UserButton afterSignOutUrl="/" />
-          </SignedIn>
+          </Show>
         </header>
 
         <Routes>
           <Route path="/" element={<Landing />} />
-          <Route path="/login" element={<Auth />} />
-          <Route path="/signup" element={<Auth />} />
+          
+          {/* Clerk's built-in Login and Signup pages */}
+          <Route path="/login/*" element={<SignIn routing="path" path="/login" />} />
+          <Route path="/signup/*" element={<SignUp routing="path" path="/signup" />} />
+          
           <Route
             path="/dashboard"
             element={
