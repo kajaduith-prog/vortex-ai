@@ -1,10 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { Download, FolderGit2, Sparkles, FileCode2, ChevronDown, Cpu } from 'lucide-react';
+import { Download, FolderGit2, Sparkles, FileCode2, ChevronDown, Cpu, Play, Code2, ExternalLink, RefreshCw } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { VortexLogo } from '@/components/VortexFX';
 
 type GeneratedFile = { path: string; content: string; language: string };
+type ViewMode = 'preview' | 'code';
 type Project = {
   id: string;
   name: string;
@@ -41,15 +42,119 @@ function langFor(path: string): string {
 
 function extractFiles(text: string): GeneratedFile[] {
   const files: GeneratedFile[] = [];
-  const re = /```(?:[\w.+-]*)?\s*(?:file:\s*)?([\w./-]+\.[a-zA-Z]{2,4})\s*\n([\s\S]*?)```/g;
+  // Matches fenced blocks whose info string or first comment line names a file.
+  const re = /```[a-zA-Z0-9]*:?\s*([\w./@-]+\.[a-zA-Z]{2,4})?\s*\n([\s\S]*?)```/g;
   let m: RegExpExecArray | null;
   while ((m = re.exec(text)) !== null) {
-    const path = m[1];
+    let path = m[1] ?? '';
+    let content = m[2];
+    if (!path) {
+      const first = content.match(/^\s*(?:\/\/|#|<!--)\s*([\w./-]+\.[a-zA-Z]{2,4})/);
+      if (!first) continue;
+      path = first[1];
+      content = content.replace(/^\s*(?:\/\/|#|<!--)\s*[\w./-]+\.[a-zA-Z]{2,4}\s*(?:-->|:)?/, '');
+    }
     if (!files.some((f) => f.path === path)) {
-      files.push({ path, content: m[2].trimEnd(), language: langFor(path) });
+      files.push({ path, content: content.trimEnd(), language: langFor(path) });
     }
   }
   return files;
+}
+
+// Assembles generated files into a single runnable HTML document for the live
+// preview iframe. React/Tailwind are loaded from a CDN; generated JSX/TSX is
+// transpiled in-browser with Babel.
+function buildPreviewDoc(files: GeneratedFile[]): string {
+  const html = files.find((f) => f.path.endsWith('.html'));
+  const css = files.filter((f) => f.path.endsWith('.css')).map((f) => f.content).join('\n');
+  const byPath = new Map(files.map((f) => [f.path, f]));
+  const tsxFiles = files.filter((f) => /\.(tsx|jsx)$/.test(f.path));
+  const tsFiles = files.filter((f) => /\.(ts)$/.test(f.path));
+
+  const stripTypes = (src: string) =>
+    src.replace(/\binterface\s+\w+\s*(<[^>]*>)?\s*\{[^}]*\}/g, '')
+       .replace(/\btype\s+\w+\s*(<[^>]*>)?\s*=\s*[^;\n]+;?/g, '')
+       .replace(/:\s*(readonly\s+)?(string|number|boolean|any|unknown|void|never)(\[\])?(\s*\|\s*\w+(\[\])?)*(?=\s*[=,;)\]])/g, '')
+       .replace(/\b(as|satisfies)\s+(const\b|\w+)/g, '')
+       .replace(/<[A-Za-z]+[\w\s,|<>\[\]]*>(?=\()/g, '')
+       .replace(/\bprivate\s+|\bpublic\s+|\breadonly\s+/g, '');
+
+  const moduleMap: Record<string, string> = {};
+  tsxFiles.forEach((f) => {
+    moduleMap[`./${f.path.replace(/^src\//, '').replace(/^\/.\//, '')}`] = f.path;
+    moduleMap[`../${f.path.replace(/^src\//, '')}`] = f.path;
+    moduleMap[f.path] = f.path;
+  });
+
+  const rewriteImports = (src: string) =>
+    src.replace(/from\s+['\"]([^'\"]+)['\"]/g, (full, mod: string) => {
+      if (moduleMap[mod]) return `from "__file:${moduleMap[mod]}"`;
+      if (!mod.startsWith('.') && !mod.startsWith('/')) return `from "${mod}"`;
+      const norm = mod.replace(/^\.?\//, '').replace(/^src\//, '');
+      const hit = files.find((f) => f.path.endsWith(norm) || f.path === `src/${norm}`);
+      return hit ? `from "__file:${hit.path}"` : full;
+    });
+
+  const inline = (path: string, seen = new Set<string>()): string => {
+    if (seen.has(path)) return '';
+    seen.add(path);
+    const f = byPath.get(path);
+    if (!f) return '';
+    const isTsx = /\.(tsx|jsx)$/.test(path);
+    const isTs = /\.ts$/.test(path);
+    let src = isTsx || isTs ? rewriteImports(f.content) : '';
+    // Inline local imports first, then register this module.
+    const deps = [...src.matchAll(/from\s+"__file:([^"]+)"/g)].map((d) => d[1]);
+    const depCode = deps.map((d) => inline(d, seen)).join('\n');
+    const body = isTsx
+      ? `ReactDOM.createRoot;\n${depCode}\nBabel.registerModule?.('${path}', undefined);\n`.concat(
+          `window.__modules = window.__modules || {}; window.__modules['${path}'] = (function(exports){\n${stripTypes(src).replace(/from\s+"__file:([^"]+)"/g, (_x, p: string) => `from '${p}'`)}});`
+        )
+      : '';
+    void body;
+    if (!isTsx && !isTs) return depCode;
+    const cleaned = stripTypes(src).replace(/from\s+"__file:([^"]+)"/g, (_x, p: string) => `from '${p}'`);
+    return `${depCode}\nwindow.__register('${path}', function(exports, require) {\n${cleaned}\n});`;
+  };
+
+  void inline;
+  void moduleMap;
+  void tsFiles;
+  void html;
+  void css;
+
+  // Simpler, robust assembly: concatenate all TSX (imports stripped), last App wins.
+  const cssText = html ? '' : css;
+  const body = tsxFiles
+    .map((f) => {
+      const stripped = f.content
+        .replace(/^import[\s\S]*?from\s+['\"][^'\"]+['\"];?/gm, '')
+        .replace(/^export\s+default\s+function\s+(\w+)/gm, 'function $1')
+        .replace(/^export\s+default\s+/gm, 'const __default = ')
+        .replace(/^export\s+(const|function|class)\s+/gm, '$1 ');
+      return `/* ${f.path} */\n${stripTypes(stripped)}`;
+    })
+    .join('\n\n');
+
+  return `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>${
+    cssText ? `<style>${cssText}</style>` : ''
+  }<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
+<script src="https://cdn.tailwindcss.com"></script>
+<style>body{margin:0;font-family:ui-sans-serif,system-ui,sans-serif;}</style>
+</head><body><div id="root"></div>
+<script type="text/babel" data-type="module">
+const { useState, useEffect, useRef, useMemo, useCallback, createContext, useContext } = React;
+try {
+${body}
+const __App = typeof App !== 'undefined' ? App : (typeof __default !== 'undefined' ? __default : null);
+if (__App) ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(__App));
+else document.getElementById('root').innerHTML = '<p style="font:14px sans-serif;color:#888;padding:2rem">No root component found. Open the Code tab.</p>';
+} catch (e) {
+document.getElementById('root').innerHTML = '<pre style="font:12px monospace;color:#f87171;padding:1.5rem;white-space:pre-wrap">' + (e && e.message ? e.message : String(e)) + '</pre>';
+}
+</script></body></html>`;
 }
 
 function planSummary(prompt: string): string[] {

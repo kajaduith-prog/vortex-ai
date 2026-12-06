@@ -45,7 +45,7 @@ export default function Auth() {
         </p>
 
         <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-slate-500">
-          <PulseDot color="#64748b" /> Secured with Clerk Authentication
+          <PulseDot /> Secured with Vortex AI Authentication
         </p>
       </div>
     </div>

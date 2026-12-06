@@ -2,13 +2,35 @@
 @tailwind components;
 @tailwind utilities;
 
+/* ---------- Theme variables: dark (default, charcoal) + light ---------- */
 :root {
-  --vx-cyan: #22d3ee;
-  --vx-emerald: #34d399;
-  --vx-blue: #0ea5e9;
-  --vx-bg: #06080f;
-  --vx-surface: #0b1120;
-  --vx-border: rgba(148, 163, 184, 0.14);
+  --vx-bg: #07090c;
+  --vx-bg-soft: #0b0e13;
+  --vx-surface: rgba(17, 21, 28, 0.72);
+  --vx-surface-solid: #11151c;
+  --vx-border: rgba(148, 163, 184, 0.13);
+  --vx-text: #e5e9ee;
+  --vx-text-soft: #9aa4b2;
+  --vx-text-faint: #6b7686;
+  --vx-accent: #10b981;
+  --vx-accent-soft: rgba(16, 185, 129, 0.14);
+  --vx-input-bg: rgba(15, 20, 28, 0.6);
+  --vx-cyan: #10b981;
+}
+
+:root.light {
+  --vx-bg: #f6f7f4;
+  --vx-bg-soft: #eef0eb;
+  --vx-surface: rgba(255, 255, 255, 0.85);
+  --vx-surface-solid: #ffffff;
+  --vx-border: rgba(15, 23, 42, 0.1);
+  --vx-text: #16211c;
+  --vx-text-soft: #4b5563;
+  --vx-text-faint: #6b7280;
+  --vx-accent: #059669;
+  --vx-accent-soft: rgba(5, 150, 105, 0.1);
+  --vx-input-bg: rgba(255, 255, 255, 0.9);
+  --vx-cyan: #059669;
 }
 
 html {
@@ -17,30 +39,51 @@ html {
 
 body {
   background-color: var(--vx-bg);
-  color: #e2e8f0;
+  color: var(--vx-text);
   font-family: 'Inter', ui-sans-serif, system-ui, sans-serif;
   -webkit-font-smoothing: antialiased;
+  transition: background-color 0.3s ease, color 0.3s ease;
 }
 
-/* ---------- Venice AI style ambient background ---------- */
+/* Map common hardcoded dark utilities to theme colors in light mode,
+   so every page flips without per-page rewrites. */
+html.light .text-slate-100, html.light .text-slate-200, html.light .text-slate-300 { color: var(--vx-text) !important; }
+html.light .text-slate-400, html.light .text-slate-500 { color: var(--vx-text-soft) !important; }
+html.light .text-slate-600 { color: var(--vx-text-faint) !important; }
+html.light .text-white { color: #0f172a !important; }
+html.light .text-cyan-300, html.light .text-cyan-400, html.light .text-cyan-200 { color: #047857 !important; }
+html.light .text-emerald-300, html.light .text-emerald-400 { color: #047857 !important; }
+html.light .hover\:text-slate-200:hover, html.light .hover\:text-cyan-200:hover,
+html.light .hover\:text-cyan-300:hover { color: #065f46 !important; }
+html.light .border-slate-700, html.light .border-slate-800, html.light .border-slate-800\/60,
+html.light .border-slate-800\/80, html.light .border-slate-800\/40 { border-color: rgba(15, 23, 42, 0.12) !important; }
+html.light .hover\:border-cyan-500\/40:hover { border-color: rgba(5, 150, 105, 0.45) !important; }
+html.light .bg-slate-800, html.light .bg-slate-900, html.light .bg-slate-900\/40,
+html.light .bg-slate-900\/50, html.light .bg-slate-800\/60, html.light .hover\:bg-slate-800\/60:hover { background-color: rgba(15, 23, 42, 0.06) !important; }
+html.light .bg-slate-700, html.light .bg-slate-700\/40 { background-color: rgba(15, 23, 42, 0.14) !important; }
+html.light .bg-black\/60 { background-color: rgba(15, 23, 42, 0.35) !important; }
+html.light .bg-\[\#06080f\], html.light .bg-\[\#0b1120\], html.light .bg-\[\#06080f\]\/80,
+html.light .bg-\[\#06080f\]\/85, html.light .bg-\[\#0b1120\]\/70, html.light .bg-\[\#0b1120\]\/80 { background-color: var(--vx-surface-solid) !important; }
+
+/* ---------- Ambient background ---------- */
 .orb {
   position: absolute;
   border-radius: 9999px;
   filter: blur(90px);
-  opacity: 0.35;
+  opacity: 0.28;
   animation: orbDrift 22s ease-in-out infinite alternate;
 }
 .orb-cyan {
   width: 480px;
   height: 480px;
-  background: radial-gradient(circle, rgba(34, 211, 238, 0.5), transparent 65%);
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.45), transparent 65%);
   top: -140px;
   left: -100px;
 }
 .orb-emerald {
   width: 420px;
   height: 420px;
-  background: radial-gradient(circle, rgba(52, 211, 153, 0.4), transparent 65%);
+  background: radial-gradient(circle, rgba(16, 185, 129, 0.35), transparent 65%);
   bottom: -120px;
   right: -80px;
   animation-delay: -7s;
@@ -48,11 +91,12 @@ body {
 .orb-blue {
   width: 360px;
   height: 360px;
-  background: radial-gradient(circle, rgba(14, 165, 233, 0.42), transparent 65%);
+  background: radial-gradient(circle, rgba(45, 212, 191, 0.3), transparent 65%);
   top: 40%;
   left: 55%;
   animation-delay: -14s;
 }
+:root.light .orb { opacity: 0.16; }
 @keyframes orbDrift {
   0% { transform: translate(0, 0) scale(1); }
   50% { transform: translate(60px, -40px) scale(1.12); }
@@ -60,8 +104,8 @@ body {
 }
 .bg-grid {
   background-image:
-    linear-gradient(rgba(148, 163, 184, 0.35) 1px, transparent 1px),
-    linear-gradient(90deg, rgba(148, 163, 184, 0.35) 1px, transparent 1px);
+    linear-gradient(rgba(148, 163, 184, 0.28) 1px, transparent 1px),
+    linear-gradient(90deg, rgba(148, 163, 184, 0.28) 1px, transparent 1px);
   background-size: 56px 56px;
   animation: gridSlide 60s linear infinite;
 }
@@ -102,7 +146,7 @@ body {
 
 /* ---------- Gradient text ---------- */
 .text-gradient {
-  background: linear-gradient(120deg, #22d3ee 0%, #34d399 55%, #0ea5e9 100%);
+  background: linear-gradient(120deg, #10b981 0%, #34d399 55%, #2dd4bf 100%);
   -webkit-background-clip: text;
   background-clip: text;
   color: transparent;
@@ -112,12 +156,12 @@ body {
 .glow-card {
   position: relative;
   border-radius: 1rem;
-  background: linear-gradient(var(--vx-surface), var(--vx-surface)) padding-box,
-    linear-gradient(135deg, rgba(34, 211, 238, 0.5), rgba(52, 211, 153, 0.25), rgba(14, 165, 233, 0.5)) border-box;
+  background: linear-gradient(var(--vx-surface-solid), var(--vx-surface-solid)) padding-box,
+    linear-gradient(135deg, rgba(16, 185, 129, 0.5), rgba(52, 211, 153, 0.22), rgba(45, 212, 191, 0.45)) border-box;
   border: 1px solid transparent;
 }
 .glow-card:hover {
-  box-shadow: 0 0 32px rgba(34, 211, 238, 0.12);
+  box-shadow: 0 0 32px rgba(16, 185, 129, 0.12);
 }
 
 /* ---------- Inputs / buttons ---------- */
@@ -125,19 +169,19 @@ body {
   width: 100%;
   border-radius: 0.625rem;
   border: 1px solid var(--vx-border);
-  background: rgba(15, 23, 42, 0.6);
+  background: var(--vx-input-bg);
   padding: 0.625rem 0.875rem;
   font-size: 0.875rem;
-  color: #e2e8f0;
+  color: var(--vx-text);
   outline: none;
   transition: border-color 0.2s, box-shadow 0.2s;
 }
 .vx-input::placeholder {
-  color: #64748b;
+  color: var(--vx-text-faint);
 }
 .vx-input:focus {
-  border-color: rgba(34, 211, 238, 0.6);
-  box-shadow: 0 0 0 3px rgba(34, 211, 238, 0.12);
+  border-color: rgba(16, 185, 129, 0.55);
+  box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.12);
 }
 .vx-btn {
   display: inline-flex;
@@ -155,11 +199,11 @@ body {
   transform: scale(0.97);
 }
 .vx-btn-primary {
-  background: linear-gradient(120deg, #0ea5e9, #22d3ee);
-  color: #041016;
+  background: linear-gradient(120deg, #059669, #10b981);
+  color: #052014;
 }
 .vx-btn-primary:hover {
-  box-shadow: 0 0 24px rgba(34, 211, 238, 0.4);
+  box-shadow: 0 0 24px rgba(16, 185, 129, 0.35);
 }
 .vx-btn-primary:disabled {
   opacity: 0.5;
@@ -168,12 +212,12 @@ body {
 }
 .vx-btn-ghost {
   border: 1px solid var(--vx-border);
-  color: #cbd5e1;
-  background: rgba(15, 23, 42, 0.4);
+  color: var(--vx-text-soft);
+  background: var(--vx-input-bg);
 }
 .vx-btn-ghost:hover {
-  border-color: rgba(34, 211, 238, 0.4);
-  color: #67e8f9;
+  border-color: rgba(16, 185, 129, 0.4);
+  color: var(--vx-accent);
 }
 .vx-btn-danger {
   border: 1px solid rgba(248, 113, 113, 0.4);
@@ -187,7 +231,7 @@ body {
 .vx-card {
   border-radius: 1rem;
   border: 1px solid var(--vx-border);
-  background: rgba(11, 17, 32, 0.72);
+  background: var(--vx-surface);
   backdrop-filter: blur(12px);
 }
 
@@ -200,11 +244,11 @@ body {
   background: transparent;
 }
 ::-webkit-scrollbar-thumb {
-  background: rgba(71, 85, 105, 0.5);
+  background: rgba(100, 116, 139, 0.5);
   border-radius: 8px;
 }
 ::-webkit-scrollbar-thumb:hover {
-  background: rgba(34, 211, 238, 0.4);
+  background: rgba(16, 185, 129, 0.4);
 }
 
 /* ---------- Message typing dots ---------- */
@@ -213,7 +257,7 @@ body {
   width: 6px;
   height: 6px;
   border-radius: 9999px;
-  background: var(--vx-cyan);
+  background: var(--vx-accent);
   animation: typingBounce 1.2s ease-in-out infinite;
 }
 .typing-dot:nth-child(2) { animation-delay: 0.15s; }
@@ -231,3 +275,6 @@ body {
   from { opacity: 0; transform: translateY(14px); }
   to { opacity: 1; transform: translateY(0); }
 }
+
+/* ---------- Clerk: hide "Secured by Clerk" attribution badge ---------- */
+.cl-footerAttribution { display: none !important; }

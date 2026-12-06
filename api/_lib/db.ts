@@ -36,7 +36,20 @@ export async function getProfile(clerkUserId: string): Promise<Profile | null> {
   return rows[0] ?? null;
 }
 
+let schemaReady = false;
+
+// Adds newer columns on first use so a pre-existing database keeps working
+// without manual migrations.
+async function ensureSchema() {
+  if (schemaReady) return;
+  await sql()`ALTER TABLE settings ADD COLUMN IF NOT EXISTS gemini_api_key text`;
+  await sql()`ALTER TABLE settings ADD COLUMN IF NOT EXISTS openrouter_api_key text`;
+  await sql()`ALTER TABLE settings ADD COLUMN IF NOT EXISTS chat_provider text NOT NULL DEFAULT 'groq'`;
+  schemaReady = true;
+}
+
 export async function getSettingsRow() {
+  await ensureSchema();
   const rows = await sql()`SELECT * FROM settings WHERE id = 1`;
   return rows[0] ?? null;
 }
