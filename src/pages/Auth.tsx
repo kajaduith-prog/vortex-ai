@@ -1,53 +1,26 @@
-import { useEffect } from 'react';
-import { useNavigate, Link } from 'react-router-dom';
+import { Link, Navigate } from 'react-router-dom';
 import { SignIn, SignUp, useAuth as useClerkAuth } from '@clerk/react';
-import { VortexBackground, VortexLogo, PulseDot } from '@/components/VortexFX';
+import { VortexBackground, VortexLogo } from '@/components/VortexFX';
 
-export default function Auth() {
-  const isSignUp = window.location.pathname === '/signup';
-  const { isSignedIn } = useClerkAuth();
-  const navigate = useNavigate();
+export default function Auth({ mode }: { mode: 'signin' | 'signup' }) {
+  const { isLoaded, isSignedIn } = useClerkAuth();
 
-  useEffect(() => {
-    if (isSignedIn) navigate('/dashboard');
-  }, [isSignedIn, navigate]);
+  if (isLoaded && isSignedIn) return <Navigate to="/dashboard" replace />;
 
   return (
-    <div className="flex min-h-screen items-center justify-center px-4">
+    <main className="relative flex min-h-screen flex-col items-center justify-center gap-6 px-4 py-10">
       <VortexBackground />
-      <div className="fade-up vx-card w-full max-w-md p-8">
-        <div className="mb-8 flex flex-col items-center gap-3 text-center">
-          <VortexLogo size={44} />
-          <h1 className="text-2xl font-bold">
-            {isSignUp ? 'Create your account' : 'Welcome back'}
-          </h1>
-          <p className="text-sm text-slate-400">
-            {isSignUp
-              ? 'Sign up to unlock the full Vortex AI workspace.'
-              : 'Sign in to continue to Vortex AI.'}
-          </p>
-        </div>
-
-        <div className="flex justify-center">
-          {isSignUp ? <SignUp fallbackRedirectUrl="/dashboard" /> : <SignIn fallbackRedirectUrl="/dashboard" />}
-        </div>
-
-        <p className="mt-6 text-center text-sm text-slate-400">
-          {isSignUp ? (
-            <>Already have an account?{' '}
-              <Link to="/login" className="font-medium text-cyan-400 hover:text-cyan-300">Sign in</Link>
-            </>
-          ) : (
-            <>New to Vortex AI?{' '}
-              <Link to="/signup" className="font-medium text-cyan-400 hover:text-cyan-300">Create an account</Link>
-            </>
-          )}
-        </p>
-
-        <p className="mt-4 flex items-center justify-center gap-1.5 text-center text-xs text-slate-500">
-          <PulseDot /> Secured with Vortex AI Authentication
-        </p>
+      <Link to="/" className="fade-up flex items-center gap-2.5 text-lg font-semibold tracking-tight">
+        <VortexLogo size={30} />
+        Vortex AI
+      </Link>
+      <div className="fade-up vx-auth-shell" style={{ animationDelay: '80ms' }}>
+        {mode === 'signup' ? (
+          <SignUp routing="path" path="/signup" signInUrl="/login" forceRedirectUrl="/dashboard" />
+        ) : (
+          <SignIn routing="path" path="/login" signUpUrl="/signup" forceRedirectUrl="/dashboard" />
+        )}
       </div>
-    </div>
+    </main>
   );
 }

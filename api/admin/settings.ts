@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sql, getSettingsRow } from '../../_lib/db';
-import { preflight, requireAdmin, json, corsHeaders } from '../../_lib/auth';
+import { sql, getSettingsRow } from '../_lib/db.js';
+import { preflight, requireAdmin, json, corsHeaders } from '../_lib/auth.js';
 
 // GET   /api/admin/settings — non-secret view of the app settings (admin only)
 // PATCH /api/admin/settings — update toggles, shared provider keys, coding engine

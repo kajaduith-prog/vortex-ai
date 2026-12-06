@@ -23,8 +23,8 @@ async function api<T>(path: string, options: RequestInit & { token?: string | nu
 export { api };
 export type { Profile, AppSettings, AdminUser };
 
-export async function syncUser(token: string, email: string): Promise<Profile> {
-  return api<Profile>('/api/users/sync', { method: 'POST', token, body: JSON.stringify({ email }) });
+export async function syncUser(token: string): Promise<Profile> {
+  return api<Profile>('/api/users/sync', { method: 'POST', token, body: '{}' });
 }
 
 export async function fetchMe(token: string): Promise<Profile> {

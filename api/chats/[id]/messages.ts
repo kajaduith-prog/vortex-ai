@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sql } from '../../../_lib/db';
-import { preflight, requireUser, json, corsHeaders } from '../../../_lib/auth';
+import { sql } from '../../_lib/db.js';
+import { preflight, requireUser, json, corsHeaders } from '../../_lib/auth.js';
 
 // GET  /api/chats/[id]/messages — list messages of MY chat
 // POST /api/chats/[id]/messages — append a message to MY chat

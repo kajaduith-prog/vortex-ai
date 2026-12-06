@@ -8,6 +8,8 @@ export type Profile = {
   message_count: number;
   messages_reset_at: string;
   own_key_set: boolean;
+  /** Admins have no daily message cap. */
+  unlimited?: boolean;
   uncensored_mode: boolean;
   aggressive_mode: boolean;
   coding_provider: 'apibook' | 'groq';
