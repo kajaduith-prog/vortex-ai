@@ -278,3 +278,35 @@ html.light .bg-\[\#06080f\]\/85, html.light .bg-\[\#0b1120\]\/70, html.light .bg
 
 /* ---------- Clerk: hide "Secured by Clerk" attribution badge ---------- */
 .cl-footerAttribution { display: none !important; }
+
+/* ---------- Loader ---------- */
+.vx-spinner {
+  display: inline-block;
+  width: 28px;
+  height: 28px;
+  border-radius: 9999px;
+  border: 2px solid var(--vx-accent-soft);
+  border-top-color: var(--vx-accent);
+  animation: ringSpin 0.8s linear infinite;
+}
+
+/* ---------- Branded Clerk shell ---------- */
+.vx-auth-shell { width: 100%; max-width: 420px; display: flex; justify-content: center; }
+.vx-clerk-card {
+  box-shadow: 0 1px 0 rgba(255,255,255,0.04) inset, 0 24px 60px -20px rgba(0,0,0,0.55), 0 0 0 1px var(--vx-border) !important;
+  border-radius: 1rem !important;
+  overflow: hidden;
+}
+html.light .vx-clerk-card { box-shadow: 0 24px 60px -24px rgba(15,23,42,0.18), 0 0 0 1px var(--vx-border) !important; }
+.vx-clerk-footer { background: transparent !important; }
+.cl-internal-b3fm6y, .cl-footerPages, [data-localization-key="badge__devMode"], .cl-badge[data-color="warning"] { display: none !important; }
+.cl-formButtonPrimary { box-shadow: 0 8px 24px -10px rgba(16,185,129,0.7) !important; transition: transform .15s ease, filter .15s ease !important; }
+.cl-formButtonPrimary:hover { filter: brightness(1.08); transform: translateY(-1px); }
+
+/* ---------- Motion polish ---------- */
+.vx-card, .vx-btn, .vx-input { transition: background-color .25s ease, border-color .25s ease, color .25s ease, box-shadow .25s ease, transform .15s ease; }
+.vx-btn-primary:hover:not(:disabled) { transform: translateY(-1px); box-shadow: 0 10px 28px -12px rgba(16,185,129,0.75); }
+:focus-visible { outline: 2px solid var(--vx-accent); outline-offset: 2px; }
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { animation-duration: .01ms !important; transition-duration: .01ms !important; }
+}

@@ -88,7 +88,7 @@ export default function Chat() {
   }
 
   const limitReached =
-    !!profile && profile.message_count >= profile.daily_limit;
+    !!profile && profile.role !== 'admin' && profile.message_count >= profile.daily_limit;
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] flex-col md:h-screen">

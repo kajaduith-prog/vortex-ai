@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sql } from '../../_lib/db';
-import { preflight, requireAdmin, json, corsHeaders } from '../../_lib/auth';
+import { sql } from '../../_lib/db.js';
+import { preflight, requireAdmin, json, corsHeaders } from '../../_lib/auth.js';
 
 // PATCH /api/admin/users/[id] — role and/or daily_limit (admin only)
 export default async function handler(req: VercelRequest, res: VercelResponse) {

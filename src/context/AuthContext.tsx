@@ -7,11 +7,11 @@ import {
   useRef,
   type ReactNode,
 } from 'react';
-import { useAuth as useClerkAuth, useUser } from '@clerk/react';
-import { syncUser, fetchMe, type Profile } from '@/lib/api';
+import { useAuth as useClerkAuth } from '@clerk/react';
+import { syncUser, type Profile } from '@/lib/api';
 
 type AuthState = {
-  /** True until Clerk has loaded AND the profile fetch has settled. */
+  /** True until Clerk has loaded AND (when signed in) the profile request has settled. */
   loading: boolean;
   profile: Profile | null;
   error: string | null;
@@ -29,72 +29,72 @@ const AuthContext = createContext<AuthState>({
   signOut: async () => {},
 });
 
+const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
+
 export function AuthProvider({ children }: { children: ReactNode }) {
-  const { isLoaded, isSignedIn, getToken: getClerkToken, signOut: signOutClerk } = useClerkAuth();
-  const { user } = useUser();
-  const email = user?.primaryEmailAddress?.emailAddress ?? 'unknown';
+  const { isLoaded, isSignedIn, userId, getToken: getClerkToken, signOut: signOutClerk } = useClerkAuth();
   const [profile, setProfile] = useState<Profile | null>(null);
-  const [profileReady, setProfileReady] = useState(false);
+  const [settledFor, setSettledFor] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const inflight = useRef<Promise<void> | null>(null);
+  // Clerk's getToken identity can change on every render; keep it in a ref so it never retriggers effects.
+  const tokenRef = useRef(getClerkToken);
+  tokenRef.current = getClerkToken;
 
-  const getToken = useCallback(async () => {
-    if (!isSignedIn) return null;
-    return getClerkToken();
-  }, [getClerkToken, isSignedIn]);
+  const getToken = useCallback(async () => (isSignedIn ? tokenRef.current() : null), [isSignedIn]);
 
-  const refreshProfile = useCallback(async () => {
-    if (!isSignedIn) {
-      setProfile(null);
-      setProfileReady(true);
-      setError(null);
-      return;
-    }
-    // One fetch at a time: a re-render during a fetch must not start a second one
-    // (this identity churn was the reload loop).
+  const loadProfile = useCallback(async (uid: string) => {
     if (inflight.current) return inflight.current;
     const run = (async () => {
       setError(null);
-      const token = await getClerkToken();
-      if (!token) {
-        setProfileReady(true);
-        return;
-      }
-      try {
-        const p = await fetchMe(token);
-        setProfile(p);
-      } catch {
-        // First load: profile row doesn't exist yet — create it.
+      let lastError: unknown = null;
+      // Right after sign-in the session token can lag by a moment; retry briefly before giving up.
+      for (let attempt = 0; attempt < 3; attempt++) {
         try {
-          const p = await syncUser(token, email);
-          setProfile(p);
-        } catch {
-          setProfile(null);
-          setError(
-            'Your sign-in succeeded, but the app could not finish setting up your account. ' +
-            'Please check the deployment settings and try again.'
-          );
+          const token = await tokenRef.current({ skipCache: attempt > 0 });
+          if (!token) throw Object.assign(new Error('No session token yet'), { status: 401 });
+          setProfile(await syncUser(token));
+          setSettledFor(uid);
+          return;
+        } catch (err) {
+          lastError = err;
+          const status = (err as { status?: number }).status;
+          if (status && status !== 401 && status < 500) break;
+          await sleep(400 * (attempt + 1));
         }
-      } finally {
-        setProfileReady(true);
       }
+      setProfile(null);
+      setError((lastError as Error)?.message || 'Could not load your account.');
+      setSettledFor(uid);
     })();
-    inflight.current = run.finally(() => { inflight.current = null; });
+    inflight.current = run.finally(() => {
+      inflight.current = null;
+    });
     return inflight.current;
-  }, [email, getClerkToken, isSignedIn]);
+  }, []);
 
   useEffect(() => {
-    if (!isLoaded) return; // wait for Clerk to hydrate — do nothing before that
-    void refreshProfile();
-  }, [isLoaded, refreshProfile]);
+    if (!isLoaded) return;
+    if (isSignedIn && userId) {
+      void loadProfile(userId);
+    } else {
+      setProfile(null);
+      setError(null);
+      setSettledFor(null);
+    }
+  }, [isLoaded, isSignedIn, userId, loadProfile]);
 
-  const loading = !isLoaded || (isSignedIn === true && !profileReady);
+  const refreshProfile = useCallback(async () => {
+    if (userId) await loadProfile(userId);
+  }, [userId, loadProfile]);
 
   const signOut = useCallback(async () => {
-    await signOutClerk();
+    await signOutClerk({ redirectUrl: '/' });
     setProfile(null);
-    setProfileReady(false);
+    setSettledFor(null);
   }, [signOutClerk]);
+
+  const loading = !isLoaded || (isSignedIn === true && settledFor !== userId);
 
   return (
     <AuthContext.Provider value={{ profile, loading, error, getToken, refreshProfile, signOut }}>

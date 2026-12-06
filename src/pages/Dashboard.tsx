@@ -22,6 +22,14 @@ const nav = [
 function UsageMeter() {
   const { profile } = useAuth();
   if (!profile) return null;
+  if (profile.role === 'admin') {
+    return (
+      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs">
+        <span className="text-slate-400">Daily messages</span>
+        <span className="float-right font-medium text-emerald-400">Unlimited · Admin</span>
+      </div>
+    );
+  }
   const pct = Math.min(100, (profile.message_count / profile.daily_limit) * 100);
   const low = pct >= 90;
   return (
@@ -148,7 +156,11 @@ export default function Dashboard() {
         </div>
         <div className="flex items-center gap-1.5 text-xs text-slate-400">
           <Zap size={14} className="text-cyan-400" />
-          {profile?.daily_limit ? `${profile.daily_limit - profile.message_count} left` : ''}
+          {profile?.role === 'admin'
+            ? 'Unlimited'
+            : profile?.daily_limit
+              ? `${Math.max(0, profile.daily_limit - profile.message_count)} left`
+              : ''}
         </div>
       </div>
 

@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sql } from '../_lib/db';
-import { preflight, requireUser, json, corsHeaders } from '../_lib/auth';
+import { sql } from '../_lib/db.js';
+import { preflight, requireUser, json, corsHeaders } from '../_lib/auth.js';
 
 // GET /api/chats      — list my chats
 // POST /api/chats     — create a chat

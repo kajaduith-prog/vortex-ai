@@ -65,7 +65,7 @@ export default function DeepSearch() {
     }
   }
 
-  const limitReached = !!profile && profile.message_count >= profile.daily_limit;
+  const limitReached = !!profile && profile.role !== 'admin' && profile.message_count >= profile.daily_limit;
 
   return (
     <div className="px-4 py-6 sm:px-8">

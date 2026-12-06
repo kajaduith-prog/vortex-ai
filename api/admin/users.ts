@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sql } from '../_lib/db';
-import { preflight, requireUser, requireAdmin, json, corsHeaders } from '../_lib/auth';
+import { sql } from '../_lib/db.js';
+import { preflight, requireUser, requireAdmin, json, corsHeaders } from '../_lib/auth.js';
 
 // GET /api/admin/users — list all users (admin only, role checked in DB)
 export default async function handler(req: VercelRequest, res: VercelResponse) {

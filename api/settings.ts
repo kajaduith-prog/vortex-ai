@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { getSettingsRow } from './_lib/db';
-import { preflight, json, corsHeaders } from './_lib/auth';
+import { getSettingsRow } from './_lib/db.js';
+import { preflight, json, corsHeaders } from './_lib/auth.js';
 
 // Public, non-secret app flags for the landing page.
 export default async function handler(req: VercelRequest, res: VercelResponse) {

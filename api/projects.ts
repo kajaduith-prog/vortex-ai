@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
-import { sql } from '../_lib/db';
-import { preflight, requireUser, json, corsHeaders } from '../_lib/auth';
+import { sql } from './_lib/db.js';
+import { preflight, requireUser, json, corsHeaders } from './_lib/auth.js';
 
 // CRUD for my coding-agent projects. Every query filters by user_id.
 export default async function handler(req: VercelRequest, res: VercelResponse) {
