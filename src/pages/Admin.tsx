@@ -33,7 +33,7 @@ export default function Admin() {
       if (!token) return;
       try {
         setSettings(await fetchSettings(token));
-        const { users: list } = await api<{ users: AdminUser[] }>('/api/admin/users', { method: 'GET', token });
+        const { users: list } = await api<{ users: AdminUser[] }>('/api/vx/admin/users', { method: 'GET', token });
         setUsers(list);
       } catch {
         setError('Could not load admin data. Admin role required.');
@@ -50,7 +50,7 @@ export default function Admin() {
     try {
       const token = await getToken();
       if (!token) throw new Error();
-      const s = await api<Settings>('/api/admin/settings', {
+      const s = await api<Settings>('/api/vx/admin/settings', {
         method: 'PATCH',
         token,
         body: JSON.stringify({
@@ -77,7 +77,7 @@ export default function Admin() {
     try {
       const token = await getToken();
       if (!token) throw new Error();
-      await api(`/api/admin/users/${u.id}`, {
+      await api(`/api/vx/admin/users?id=${encodeURIComponent(u.id)}`, {
         method: 'PATCH', token, body: JSON.stringify({ role: nextRole }),
       });
       setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, role: nextRole } : x)));
@@ -90,7 +90,7 @@ export default function Admin() {
     try {
       const token = await getToken();
       if (!token) throw new Error();
-      await api(`/api/admin/users/${u.id}`, {
+      await api(`/api/vx/admin/users?id=${encodeURIComponent(u.id)}`, {
         method: 'PATCH', token, body: JSON.stringify({ daily_limit: limit }),
       });
       setUsers((list) => list.map((x) => (x.id === u.id ? { ...x, daily_limit: limit } : x)));

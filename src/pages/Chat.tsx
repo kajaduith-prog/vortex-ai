@@ -46,7 +46,7 @@ export default function Chat() {
       // Ensure a chat row exists (persisted history)
       let chatId = conversationId;
       if (!chatId) {
-        const chat = await api<{ id: string }>('/api/chats', {
+        const chat = await api<{ id: string }>('/api/vx/chats', {
           method: 'POST',
           token,
           body: JSON.stringify({ title: content.slice(0, 60) }),
@@ -54,13 +54,13 @@ export default function Chat() {
         chatId = chat.id;
         setConversationId(chatId);
       }
-      await api(`/api/chats/${chatId}/messages`, {
+      await api(`/api/vx/chats/${chatId}/messages`, {
         method: 'POST',
         token,
         body: JSON.stringify({ role: 'user', content }),
       });
 
-      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/chat', {
+      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/vx/chat', {
         method: 'POST',
         token,
         body: JSON.stringify({
@@ -73,7 +73,7 @@ export default function Chat() {
       if (!reply) throw new Error('The AI returned an empty response. Try again.');
 
       setMessages((m) => [...m, { role: 'assistant', content: reply }]);
-      await api(`/api/chats/${chatId}/messages`, {
+      await api(`/api/vx/chats/${chatId}/messages`, {
         method: 'POST',
         token,
         body: JSON.stringify({ role: 'assistant', content: reply }),

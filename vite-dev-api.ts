@@ -81,6 +81,8 @@ function resolveRoute(dir: string, segments: string[], params: Record<string, st
   const [seg, ...rest] = segments;
   const dynamic = entries.find((e) => /^\[.+\](\.ts)?$/.test(e) && !e.includes('...'));
   const paramName = dynamic?.replace(/^\[(.+)\](\.ts)?$/, '$1');
+  const catchAll = entries.find((e) => /^\[\.\.\.(\w+)\](\.ts)?$/.test(e));
+  const catchAllName = catchAll?.replace(/^\[\.\.\.(\w+)\](\.ts)?$/, '$1');
 
   if (rest.length === 0 && entries.includes(`${seg}.ts`)) return { file: path.join(dir, `${seg}.ts`), params };
   if (entries.includes(seg) && fs.statSync(path.join(dir, seg)).isDirectory()) {
@@ -91,6 +93,10 @@ function resolveRoute(dir: string, segments: string[], params: Record<string, st
     const next = { ...params, [paramName]: decodeURIComponent(seg) };
     if (dynamic.endsWith('.ts')) return rest.length === 0 ? { file: path.join(dir, dynamic), params: next } : null;
     return resolveRoute(path.join(dir, dynamic), rest, next);
+  }
+  if (catchAll && catchAllName) {
+    // Vercel exposes catch-all segments as query.path (array of strings).
+    return { file: path.join(dir, catchAll), params: { ...params, path: segments.map((s) => decodeURIComponent(s)) } as unknown as Record<string, string> };
   }
   return null;
 }

@@ -34,7 +34,7 @@ export default function DeepSearch() {
       const token = await getToken();
       if (!token) throw new Error('Please sign in to use Deep Search.');
 
-      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/chat', {
+      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/vx/chat', {
         method: 'POST',
         token,
         body: JSON.stringify({

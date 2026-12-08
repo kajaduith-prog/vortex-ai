@@ -43,7 +43,7 @@ export default function Crypto() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch('/api/crypto');
+      const res = await fetch('/api/vx/crypto');
       const body = await res.json().catch(() => ({}));
       if (!res.ok) throw new Error(body?.error ?? `Market data unavailable (${res.status})`);
       const data: Coin[] = body?.coins;

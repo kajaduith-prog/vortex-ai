@@ -29,13 +29,13 @@ const palette = {
   },
 } as const;
 
-/** Resolves the publishable key at build time, or at runtime from /api/config when the build predates the env var. */
+/** Resolves the publishable key at build time, or at runtime from /api/vx/config when the build predates the env var. */
 function usePublishableKey() {
   const [key, setKey] = useState<string | null | undefined>(BUILD_KEY || undefined);
   useEffect(() => {
     if (BUILD_KEY) return;
     let active = true;
-    fetch('/api/config')
+    fetch('/api/vx/config')
       .then((r) => (r.ok ? r.json() : null))
       .then((cfg) => active && setKey(cfg?.clerkPublishableKey || null))
       .catch(() => active && setKey(null));

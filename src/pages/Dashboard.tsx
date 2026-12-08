@@ -62,7 +62,7 @@ export default function Dashboard() {
   const navigate = useNavigate();
 
   useEffect(() => {
-    api<AppSettings>('/api/settings', { method: 'GET' }).then(setSettings).catch(() => {});
+    api<AppSettings>('/api/vx/settings', { method: 'GET' }).then(setSettings).catch(() => {});
   }, []);
 
   const isAdmin = profile?.role === 'admin';

@@ -63,7 +63,7 @@ export default function Landing() {
   const [settings, setSettings] = useState<AppSettings | null>(null);
 
   useEffect(() => {
-    api<AppSettings>('/api/settings', { method: 'GET' }).then(setSettings).catch(() => {});
+    api<AppSettings>('/api/vx/settings', { method: 'GET' }).then(setSettings).catch(() => {});
   }, []);
 
   return (

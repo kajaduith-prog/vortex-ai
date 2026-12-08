@@ -200,7 +200,7 @@ export default function Agent() {
       const token = await getToken();
       if (!token || cancelled) return;
       try {
-        const data = await api<{ projects: Project[] }>('/api/projects', { method: 'GET', token });
+        const data = await api<{ projects: Project[] }>('/api/vx/projects', { method: 'GET', token });
         if (!cancelled) {
           setProjects(
             (data.projects ?? []).map((p) => ({ ...p, files: (p.files as GeneratedFile[]) ?? [] })),
@@ -210,7 +210,7 @@ export default function Agent() {
         // signed out or unreachable — leave the list empty
       }
       try {
-        const s = await api<{ coding_provider: string; coding_key_set: boolean }>('/api/settings', { method: 'GET' });
+        const s = await api<{ coding_provider: string; coding_key_set: boolean }>('/api/vx/settings', { method: 'GET' });
         if (!cancelled) setEngineReady(!!s.coding_key_set || s.coding_provider !== 'apibook');
       } catch {
         if (!cancelled) setEngineReady(null);
@@ -253,7 +253,7 @@ export default function Agent() {
       const token = await getToken();
       if (!token) throw new Error('Please sign in to use the coding agent.');
 
-      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/chat', {
+      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/vx/chat', {
         method: 'POST',
         token,
         body: JSON.stringify({
@@ -288,7 +288,7 @@ export default function Agent() {
 
       const name = task.length > 50 ? task.slice(0, 50) + '…' : task;
       const summaryMatch = text.match(/SUMMARY:\s*([\s\S]+)$/);
-      await api('/api/projects', {
+      await api('/api/vx/projects', {
         method: 'POST',
         token,
         body: JSON.stringify({

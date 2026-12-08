@@ -24,17 +24,17 @@ export { api };
 export type { Profile, AppSettings, AdminUser };
 
 export async function syncUser(token: string): Promise<Profile> {
-  return api<Profile>('/api/users/sync', { method: 'POST', token, body: '{}' });
+  return api<Profile>('/api/vx/users/sync', { method: 'POST', token, body: '{}' });
 }
 
 export async function fetchMe(token: string): Promise<Profile> {
-  return api<Profile>('/api/users/me', { method: 'GET', token });
+  return api<Profile>('/api/vx/users/me', { method: 'GET', token });
 }
 
 export async function saveOwnKey(token: string, key: string): Promise<Profile> {
-  return api<Profile>('/api/users/me', { method: 'PATCH', token, body: JSON.stringify({ own_groq_key: key }) });
+  return api<Profile>('/api/vx/users/me', { method: 'PATCH', token, body: JSON.stringify({ own_groq_key: key }) });
 }
 
 export async function fetchSettings(token: string): Promise<AppSettings> {
-  return api<AppSettings>('/api/admin/settings', { method: 'GET', token });
+  return api<AppSettings>('/api/vx/admin/settings', { method: 'GET', token });
 }

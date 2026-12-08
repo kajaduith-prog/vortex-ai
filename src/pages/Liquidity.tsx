@@ -71,7 +71,7 @@ export default function Liquidity() {
     try {
       const token = await getToken();
       if (!token) throw new Error();
-      const data = await api<{ id: string }>('/api/simulations', {
+      const data = await api<{ id: string }>('/api/vx/simulations', {
         method: 'POST',
         token,
         body: JSON.stringify({ name: `Run ${new Date().toLocaleString()}`, params, result }),
