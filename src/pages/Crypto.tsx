@@ -43,11 +43,10 @@ export default function Crypto() {
     setLoading(true);
     setError(null);
     try {
-      const res = await fetch(
-        'https://api.coingecko.com/api/v3/coins/markets?vs_currency=usd&order=market_cap_desc&per_page=50&page=1&sparkline=false&price_change_percentage=24h'
-      );
-      if (!res.ok) throw new Error(`Market data unavailable (${res.status})`);
-      const data: Coin[] = await res.json();
+      const res = await fetch('/api/crypto');
+      const body = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(body?.error ?? `Market data unavailable (${res.status})`);
+      const data: Coin[] = body?.coins;
       if (!Array.isArray(data) || data.length === 0) throw new Error('Market data unavailable');
       setCoins(data);
       setUpdated(new Date());

@@ -6,6 +6,8 @@ import { VortexLogo } from '@/components/VortexFX';
 
 type GeneratedFile = { path: string; content: string; language: string };
 type ViewMode = 'preview' | 'code';
+
+const MONACO_LANG: Record<string, string> = { typescript: 'tsx', javascript: 'jsx' };
 type Project = {
   id: string;
   name: string;
@@ -182,6 +184,14 @@ export default function Agent() {
   const [showProjects, setShowProjects] = useState(false);
   const [model, setModel] = useState(CODE_MODELS[0].id);
   const [engineReady, setEngineReady] = useState<boolean | null>(null);
+  const [view, setView] = useState<ViewMode>('preview');
+  const [previewKey, setPreviewKey] = useState(0);
+  const previewDoc = files.length > 0 ? buildPreviewDoc(files) : '';
+
+  // Reload the iframe whenever the file set changes.
+  useEffect(() => {
+    setPreviewKey((k) => k + 1);
+  }, [files]);
   const timers = useRef<ReturnType<typeof setTimeout>[]>([]);
 
   useEffect(() => {
@@ -462,13 +472,53 @@ export default function Agent() {
                 ))}
               </div>
               <div className="vx-card overflow-hidden">
-                <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-2.5">
-                  <span className="font-mono text-xs text-cyan-300">{files[activeFile]?.path}</span>
-                  <span className="text-xs text-slate-500">{files[activeFile]?.language}</span>
+                <div className="flex items-center justify-between border-b border-slate-800/80 px-4 py-2">
+                  <div className="flex items-center gap-1 rounded-lg bg-slate-800/60 p-0.5">
+                    <button
+                      onClick={() => setView('preview')}
+                      className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                        view === 'preview' ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Play size={12} /> Preview
+                    </button>
+                    <button
+                      onClick={() => setView('code')}
+                      className={`flex items-center gap-1.5 rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                        view === 'code' ? 'bg-cyan-500/15 text-cyan-300' : 'text-slate-400 hover:text-slate-200'
+                      }`}
+                    >
+                      <Code2 size={12} /> Code
+                    </button>
+                  </div>
+                  {view === 'code' ? (
+                    <div className="flex items-center gap-2">
+                      <span className="font-mono text-xs text-cyan-300">{files[activeFile]?.path}</span>
+                      <span className="text-xs text-slate-500">{files[activeFile]?.language}</span>
+                    </div>
+                  ) : (
+                    <button
+                      onClick={() => setPreviewKey((k) => k + 1)}
+                      className="flex items-center gap-1 text-xs text-slate-400 transition-colors hover:text-cyan-300"
+                    >
+                      <RefreshCw size={12} /> Reload
+                    </button>
+                  )}
                 </div>
-                <pre className="max-h-[60vh] overflow-auto p-4 text-xs leading-relaxed text-slate-300">
-                  <code>{files[activeFile]?.content}</code>
-                </pre>
+
+                {view === 'preview' ? (
+                  <iframe
+                    key={previewKey}
+                    title="Live preview"
+                    srcDoc={previewDoc}
+                    sandbox="allow-scripts allow-modals allow-forms allow-popups"
+                    className="h-[60vh] w-full border-0 bg-white"
+                  />
+                ) : (
+                  <pre className="max-h-[60vh] overflow-auto p-4 text-xs leading-relaxed text-slate-300">
+                    <code>{files[activeFile]?.content}</code>
+                  </pre>
+                )}
               </div>
             </div>
           )}

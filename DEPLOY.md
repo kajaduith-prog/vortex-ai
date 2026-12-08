@@ -31,6 +31,9 @@ DIRECT_URL=postgresql://...direct.../neondb?sslmode=require
 CLERK_SECRET_KEY=sk_test_xxx
 VITE_CLERK_PUBLISHABLE_KEY=pk_test_xxx
 GROQ_API_KEY=gsk_xxx
+GOOGLE_GENERATIVE_AI_API_KEY=AIza...   # optional, Gemini fallback
+OPENROUTER_API_KEY=sk-or-...           # optional, OpenRouter fallback
+COINGECKO_API_KEY=CGxxx                # optional, Crypto Tracker rate limits
 ```
 
 Apply the schema (one time, from the project root):
@@ -52,6 +55,9 @@ Server-only (never reach the browser):
 | `DIRECT_URL` | Neon direct connection, used for migrations |
 | `CLERK_SECRET_KEY` | Verifying sessions in API routes |
 | `GROQ_API_KEY` | Shared Groq key for chat / deep search / coding fallback |
+| `GOOGLE_GENERATIVE_AI_API_KEY` (or `GEMINI_API_KEY`) | Optional Gemini fallback for chat |
+| `OPENROUTER_API_KEY` | Optional OpenRouter fallback for chat |
+| `COINGECKO_API_KEY` | Optional CoinGecko key for the Crypto Tracker (higher rate limits) |
 | `APIBOOK_API_KEY` | Optional shared coding-provider key |
 | `APIBOOK_BASE_URL` | Optional Apibook OpenAI-compatible base URL |
 
