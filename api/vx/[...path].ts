@@ -504,8 +504,18 @@ async function chatMessagesHandler(req: VercelRequest, res: VercelResponse, uid:
  */
 export default async function handler(req: VercelRequest, res: VercelResponse) {
   if (preflight(req, res)) return;
-  const path = (req.query.path as string[] | string | undefined) ?? [];
-  const segs = Array.isArray(path) ? path : [path];
+  const forwarded = req.query.route;
+  const wildcard = req.query.path;
+  const requestPath = typeof forwarded === 'string'
+    ? forwarded
+    : Array.isArray(forwarded)
+      ? forwarded.join('/')
+      : typeof wildcard === 'string'
+        ? wildcard
+        : Array.isArray(wildcard)
+          ? wildcard.join('/')
+          : new URL(req.url ?? '/', 'http://localhost').pathname.replace(/^\/api\/vx\/?/, '');
+  const segs = requestPath.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment));
 
   // Public routes first.
   if (segs[0] === 'config') return configHandler(req, res);
