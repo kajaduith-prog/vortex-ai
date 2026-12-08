@@ -1,6 +1,6 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { sql, ensureSchema, getSettingsRow, getProfileView } from '../_lib/db.js';
-import { preflight, requireUser, requireAdmin, json, corsHeaders, getClerkEmail, isConfiguredAdmin } from './_lib/auth.js';
+import { preflight, requireUser, requireAdmin, json, corsHeaders, getClerkEmail, isConfiguredAdmin } from '../_lib/auth.js';
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
