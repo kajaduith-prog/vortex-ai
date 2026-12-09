@@ -65,7 +65,7 @@ export default function Chat() {
         token,
         body: JSON.stringify({
           messages: nextMessages.slice(-20),
-          model: 'llama-3.3-70b-versatile',
+          model: 'llama-3.1-8b-instant',
         }),
       });
 

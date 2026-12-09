@@ -11,8 +11,10 @@ const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
   gemini: 'gemini-2.5-flash',
   openrouter: 'meta-llama/llama-3.3-70b-instruct',
-  groq: 'llama-3.3-70b-versatile',
+  groq: 'llama-3.1-8b-instant',
 };
+
+const GROQ_FALLBACK_MODEL = 'llama-3.1-8b-instant';
 
 function modelFits(provider: string, model: string): boolean {
   if (provider === 'groq') return !model.includes('/') && !/^(gemini|claude|gpt|deepseek)/.test(model);
@@ -57,7 +59,7 @@ async function runChat(
       let payloadModel = opts.model;
       if (!modelFits(provider.name, payloadModel)) payloadModel = PROVIDER_DEFAULT_MODEL[provider.name] ?? payloadModel;
 
-      const payload = {
+      let payload = {
         model: payloadModel,
         messages: mode === 'coding' || !systemPrompt
           ? messages
@@ -82,6 +84,20 @@ async function runChat(
       } catch (err) {
         lastError = `Could not reach the ${provider.name} provider: ${(err as Error).message}`;
         continue;
+      }
+
+      if (!aiRes.ok && aiRes.status === 404 && provider.name === 'groq' && payloadModel !== GROQ_FALLBACK_MODEL) {
+        payload = { ...payload, model: GROQ_FALLBACK_MODEL };
+        try {
+          aiRes = await fetch(provider.endpoint, {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+            body: JSON.stringify(payload),
+          });
+        } catch (err) {
+          lastError = `Could not reach the ${provider.name} provider: ${(err as Error).message}`;
+          continue;
+        }
       }
 
       if (aiRes.ok) {
@@ -302,7 +318,7 @@ async function adminSettingsHandler(req: VercelRequest, res: VercelResponse) {
     uncensored_mode: s.uncensored_mode,
     aggressive_mode: s.aggressive_mode,
     groq_key_set: !!s.groq_api_key || !!process.env.GROQ_API_KEY,
-    gemini_key_set: !!s.gemini_api_key || !!process.env.GOOGLE_GENERATIVE_AI_API_KEY,
+    gemini_key_set: !!s.gemini_api_key || !!process.env.GOOGLE_GENERATIVE_AI_API_KEY || !!process.env.GEMINI_API_KEY,
     openrouter_key_set: !!s.openrouter_api_key || !!process.env.OPENROUTER_API_KEY,
     chat_provider: rows[0]?.chat_provider ?? 'groq',
     coding_provider: rows[0]?.coding_provider ?? 'apibook',
