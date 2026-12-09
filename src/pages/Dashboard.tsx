@@ -65,7 +65,7 @@ export default function Dashboard() {
     api<AppSettings>('/api/vx/settings', { method: 'GET' }).then(setSettings).catch(() => {});
   }, []);
 
-  const isAdmin = profile?.role === 'admin';
+  const isAdmin = profile?.role === 'admin' && profile.email.toLowerCase() === 'pazrochristopher@gmail.com';
 
   const sidebar = (
     <div className="flex h-full flex-col gap-1 p-3">

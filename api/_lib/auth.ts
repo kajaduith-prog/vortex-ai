@@ -42,6 +42,8 @@ export async function requireUser(req: VercelRequest): Promise<{ userId: string 
 export async function requireAdmin(req: VercelRequest): Promise<{ userId: string } | null> {
   const auth = await requireUser(req);
   if (!auth) return null;
+  const email = await getClerkEmail(auth.userId);
+  if (!isConfiguredAdmin(email)) return null;
   const profile = await getProfile(auth.userId);
   if (!profile || profile.role !== 'admin') return null;
   return auth;
@@ -61,12 +63,7 @@ export async function getClerkEmail(userId: string): Promise<string | null> {
   }
 }
 
-/** Comma-separated ADMIN_EMAILS env var grants admin on sign-in. */
+/** The single platform administrator account. */
 export function isConfiguredAdmin(email: string | null): boolean {
-  if (!email) return false;
-  const list = (process.env.ADMIN_EMAILS ?? '')
-    .split(',')
-    .map((e) => e.trim().toLowerCase())
-    .filter(Boolean);
-  return list.includes(email.toLowerCase());
+  return email?.trim().toLowerCase() === 'pazrochristopher@gmail.com';
 }
