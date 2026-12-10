@@ -339,6 +339,12 @@ async function adminUsersHandler(req: VercelRequest, res: VercelResponse) {
 
     if (role !== undefined) {
       if (!['user', 'admin'].includes(role as string)) return json(res, 400, { error: 'Invalid role' });
+      if (role === 'admin') {
+        const target = await sql`SELECT email FROM users WHERE id = ${targetId}`;
+        if (!isConfiguredAdmin(target[0]?.email ?? null)) {
+          return json(res, 400, { error: 'Only the platform owner account can hold the admin role' });
+        }
+      }
       if (targetId === admin.userId && role !== 'admin') {
         return json(res, 400, { error: 'You cannot demote yourself' });
       }
@@ -387,8 +393,7 @@ async function usersSyncHandler(req: VercelRequest, res: VercelResponse, uid: st
   try {
     await ensureSchema();
     const email = (await getClerkEmail(uid)) ?? 'unknown';
-    const count = await sql`SELECT count(*)::int AS n FROM users`;
-    const makeAdmin = count[0].n === 0 || isConfiguredAdmin(email);
+    const makeAdmin = isConfiguredAdmin(email);
 
     await sql`
       INSERT INTO users (id, email, role)
@@ -513,6 +518,95 @@ async function chatMessagesHandler(req: VercelRequest, res: VercelResponse, uid:
   return json(res, 405, { error: 'Method not allowed' });
 }
 
+const IMAGE_MIME_RE = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/;
+const MAX_IMAGE_BASE64 = 4_500_000;
+
+/** Gemini-based image editing: upload + instruction in, edited image out. */
+async function imageEditHandler(req: VercelRequest, res: VercelResponse, uid: string) {
+  try {
+    if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+    void uid;
+    const body = (req.body ?? {}) as Record<string, unknown>;
+    const prompt = typeof body.prompt === 'string' ? body.prompt.trim().slice(0, 2000) : '';
+    if (!prompt) return json(res, 400, { error: 'Please describe the edit you want.' });
+    const image = typeof body.image === 'string' ? body.image.replace(/\s/g, '') : '';
+    const match = IMAGE_MIME_RE.exec(image);
+    if (!match) return json(res, 400, { error: 'Unsupported image. Use a PNG, JPEG or WebP file.' });
+    if (image.length > MAX_IMAGE_BASE64) {
+      return json(res, 413, { error: 'That image is too large. Use one under 3 MB.' });
+    }
+    const mimeType = match[1] === 'image/jpg' ? 'image/jpeg' : match[1];
+    const base64Data = match[2];
+
+    const settings = await getSettingsRow();
+    const keys = [
+      settings?.gemini_api_key?.trim(),
+      (process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY || '').trim(),
+    ].filter(Boolean) as string[];
+    if (!keys.length) {
+      return json(res, 503, {
+        error: 'Image editing needs a Gemini key. An admin can add GEMINI_API_KEY in the deployment settings.',
+        no_key: true,
+      });
+    }
+
+    let lastStatus = 0;
+    for (const key of keys) {
+      let upstream: Response;
+      try {
+        upstream = await fetch(
+          'https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash-image:generateContent',
+          {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json', 'x-goog-api-key': key },
+            body: JSON.stringify({
+              contents: [{
+                parts: [
+                  { text: prompt },
+                  { inline_data: { mime_type: mimeType, data: base64Data } },
+                ],
+              }],
+              generationConfig: { responseModalities: ['TEXT', 'IMAGE'] },
+            }),
+          },
+        );
+      } catch (err) {
+        console.error('[image] network error:', (err as Error).message);
+        continue;
+      }
+
+      if (upstream.ok) {
+        const data = await upstream.json() as {
+          candidates?: Array<{ content?: { parts?: Array<{
+            inlineData?: { mimeType?: string; data?: string };
+            text?: string;
+          }> } }>;
+        const parts = data.candidates?.[0]?.content?.parts ?? [];
+        const imgPart = parts.find((p) => p.inlineData?.data);
+        if (imgPart?.inlineData?.data) {
+          return json(res, 200, {
+            image: `data:${imgPart.inlineData.mimeType ?? 'image/png'};base64,${imgPart.inlineData.data}`,
+          });
+        }
+        const textPart = parts.find((p) => typeof p.text === 'string' && p.text.trim())?.text;
+        return json(res, 200, { text: textPart ?? 'The model returned no image. Try a different instruction.' });
+      }
+
+      lastStatus = upstream.status;
+      console.error('[image] gemini error', upstream.status,
+        (await upstream.text().catch(() => '')).slice(0, 300));
+    }
+    return json(res, 502, {
+      error: lastStatus === 429
+        ? 'Image editing is rate limited right now. Try again in a moment.'
+        : 'The edit could not be completed. Try again with a different instruction.',
+    });
+  } catch (err) {
+    console.error('[image] failed:', err);
+    return json(res, 500, { error: 'Image editing failed unexpectedly. Try again.' });
+  }
+}
+
 /**
  * Single serverless function handling every /api route (Vercel Hobby limit:
  * 12 functions max). Segments after /api/vx/ select the handler, e.g.
@@ -552,6 +646,7 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
 
   if (segs[0] === 'users' && segs[1] === 'sync') return usersSyncHandler(req, res, uid);
   if (segs[0] === 'users' && segs[1] === 'me') return usersMeHandler(req, res, uid);
+  if (segs[0] === 'image') return imageEditHandler(req, res, uid);
   if (segs[0] === 'projects') return projectsHandler(req, res, uid);
   if (segs[0] === 'simulations') return simulationsHandler(req, res, uid);
   if (segs[0] === 'chats' && segs.length === 1) return chatsHandler(req, res, uid);

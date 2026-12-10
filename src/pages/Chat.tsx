@@ -1,11 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { SendHorizonal, KeyRound, Trash2 } from 'lucide-react';
+import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare } from 'lucide-react';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { VortexLogo } from '@/components/VortexFX';
 import GroqKeyModal from '@/components/GroqKeyModal';
 
 type Msg = { role: 'user' | 'assistant'; content: string };
+type ChatRow = { id: string; title: string; created_at: string };
 
 const SUGGESTIONS = [
   'Explain quantum computing like I am five',
@@ -22,11 +23,66 @@ export default function Chat() {
   const [error, setError] = useState<string | null>(null);
   const [showKeyModal, setShowKeyModal] = useState(false);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [chats, setChats] = useState<ChatRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // Load the signed-in user's saved conversations (and refresh when the active
+  // chat changes, so a freshly created chat appears in the list).
+  useEffect(() => {
+    let cancelled = false;
+    (async () => {
+      const token = await getToken();
+      if (!token || cancelled) return;
+      try {
+        const data = await api<{ chats: ChatRow[] }>('/api/vx/chats', { method: 'GET', token });
+        if (!cancelled) setChats(data.chats ?? []);
+      } catch {
+        // signed out or unreachable — leave the list empty
+      }
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [getToken, conversationId]);
+
+  async function openChat(id: string) {
+    if (busy) return;
+    try {
+      const token = await getToken();
+      if (!token) return;
+      const data = await api<{ messages: Array<{ role: 'user' | 'assistant'; content: string }> }>(
+        `/api/vx/chats/${id}/messages`,
+        { method: 'GET', token },
+      );
+      setMessages((data.messages ?? []).map((m) => ({ role: m.role, content: m.content })));
+      setConversationId(id);
+      setError(null);
+    } catch {
+      setError('Could not load that conversation.');
+    }
+  }
+
+  function newChat() {
+    setMessages([]);
+    setConversationId(null);
+    setError(null);
+  }
+
+  async function removeChat(id: string) {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      await api(`/api/vx/chats/${id}`, { method: 'DELETE', token });
+      setChats((list) => list.filter((c) => c.id !== id));
+      if (conversationId === id) newChat();
+    } catch {
+      setError('Could not delete that conversation.');
+    }
+  }
 
   async function send(e?: FormEvent, text?: string) {
     e?.preventDefault();
@@ -91,7 +147,45 @@ export default function Chat() {
     !!profile && profile.role !== 'admin' && profile.message_count >= profile.daily_limit;
 
   return (
-    <div className="flex h-[calc(100vh-3.5rem)] flex-col md:h-screen">
+    <div className="flex h-[calc(100vh-3.5rem)] md:h-screen">
+      <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/60 bg-[#0b1120]/40 md:flex">
+        <button
+          onClick={newChat}
+          className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
+        >
+          <Plus size={14} /> New chat
+        </button>
+        <div className="mt-3 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
+          {chats.map((c) => (
+            <div
+              key={c.id}
+              className={`group flex items-center rounded-lg ${
+                conversationId === c.id ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'
+              }`}
+            >
+              <button
+                onClick={() => openChat(c.id)}
+                title={c.title}
+                className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
+              >
+                <MessageSquare size={13} className="mr-2 inline text-slate-500" />
+                {c.title}
+              </button>
+              <button
+                onClick={() => removeChat(c.id)}
+                aria-label="Delete conversation"
+                className="p-2 text-slate-600 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
+          ))}
+          {chats.length === 0 && (
+            <p className="px-3 py-2 text-xs text-slate-600">Your conversations will appear here.</p>
+          )}
+        </div>
+      </aside>
+      <div className="flex min-w-0 flex-1 flex-col">
       <header className="flex items-center justify-between border-b border-slate-800/60 px-5 py-3.5">
         <div>
           <h1 className="font-semibold">Vortex Chat</h1>
@@ -104,14 +198,12 @@ export default function Chat() {
           >
             <KeyRound size={14} /> Groq key
           </button>
-          {messages.length > 0 && (
-            <button
-              onClick={() => { setMessages([]); setConversationId(null); }}
-              className="vx-btn vx-btn-ghost px-3 py-1.5 text-xs"
-            >
-              <Trash2 size={14} /> Clear
-            </button>
-          )}
+          <button
+            onClick={newChat}
+            className="vx-btn vx-btn-ghost px-3 py-1.5 text-xs"
+          >
+            <Plus size={14} /> New chat
+          </button>
         </div>
       </header>
 
@@ -209,6 +301,7 @@ export default function Chat() {
       </form>
 
       {showKeyModal && <GroqKeyModal onClose={() => setShowKeyModal(false)} />}
+      </div>
     </div>
   );
 }
