@@ -72,7 +72,7 @@ export default function Settings() {
 
   return (
     <div className="mx-auto max-w-2xl px-4 py-8 sm:px-8">
-      <h1 className="text-xl font-semibold">Settings</h1>
+      <h1 className="flex flex-wrap items-center gap-2 text-xl font-semibold">Settings</h1>
       <p className="mt-1 text-sm text-slate-500">Signed in as {profile?.email} ({profile?.role})</p>
 
       <div className="mt-6 flex gap-1 rounded-lg border border-slate-800 bg-slate-900/50 p-1">

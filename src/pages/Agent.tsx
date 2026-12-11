@@ -378,7 +378,7 @@ export default function Agent() {
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] flex-col md:h-screen">
-      <header className="flex items-center justify-between border-b border-slate-800/60 px-5 py-3.5">
+      <header className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800/60 px-4 py-3 sm:px-5 sm:py-3.5">
         <div>
           <h1 className="flex items-center gap-2 font-semibold">
             <Sparkles size={18} className="text-cyan-400" /> Coding Agent
@@ -451,7 +451,7 @@ export default function Agent() {
                 onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void loadRepo(); } }}
                 disabled={repoBusy || busy}
                 placeholder="GitHub repo — owner/name, URL, or owner/name/branch"
-                className="vx-input flex-1 min-w-[220px] font-mono text-xs"
+                className="vx-input min-w-0 flex-1 font-mono text-xs sm:min-w-[220px]"
               />
               <button type="button" onClick={() => void loadRepo()} disabled={repoBusy || busy || !repoInput.trim()} className="vx-btn vx-btn-ghost px-3 py-1.5 text-xs">
                 {repoBusy ? 'Loading…' : 'Load tree'}
@@ -619,10 +619,10 @@ export default function Agent() {
                     title="Live preview"
                     srcDoc={previewDoc}
                     sandbox="allow-scripts allow-modals allow-forms allow-popups"
-                    className="h-[60vh] w-full border-0 bg-white"
+                    className="h-[50vh] w-full border-0 bg-white sm:h-[60vh]"
                   />
                 ) : (
-                  <pre className="max-h-[60vh] overflow-auto p-4 text-xs leading-relaxed text-slate-300">
+                  <pre className="max-h-[50vh] overflow-auto p-4 text-xs leading-relaxed text-slate-300 sm:max-h-[60vh]">
                     <code>{files[activeFile]?.content}</code>
                   </pre>
                 )}

@@ -1,5 +1,5 @@
 import { memo, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X } from 'lucide-react';
+import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X, Menu } from 'lucide-react';
 import { compressImage, MAX_IMAGES, validateImage, type AttachedImage } from '@/lib/chat-images';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -25,7 +25,7 @@ const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: str
     <div className={`fade-up flex gap-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
       {m.role === 'assistant' && <VortexLogo size={30} />}
       <div
-        className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+        className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[80%] ${
           m.role === 'user'
             ? 'bg-gradient-to-br from-sky-600 to-cyan-600 text-white'
             : 'vx-card text-slate-200'
@@ -70,6 +70,7 @@ export default function Chat() {
   const [conversationId, setConversationId] = useState<string | null>(null);
   const [attached, setAttached] = useState<AttachedImage[]>([]);
   const [dragOver, setDragOver] = useState(false);
+  const [drawer, setDrawer] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const [chats, setChats] = useState<ChatRow[]>([]);
@@ -322,9 +323,55 @@ export default function Chat() {
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] md:h-screen">
+      {drawer && (
+        <div className="fixed inset-0 z-50 md:hidden">
+          <div className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} />
+          <aside className="absolute left-0 top-0 flex h-full w-72 flex-col border-r border-slate-800/80 bg-[#0b1120]">
+            <div className="flex items-center justify-between px-4 pt-4">
+              <span className="text-sm font-medium text-slate-200">Conversations</span>
+              <button onClick={() => setDrawer(false)} className="rounded p-1 text-slate-400 hover:text-slate-200" aria-label="Close">
+                <X size={18} />
+              </button>
+            </div>
+            <button
+              onClick={() => { newChat(); setDrawer(false); }}
+              className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
+            >
+              <Plus size={14} /> New chat
+            </button>
+            <div className="mt-3 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
+              {chats.map((c) => (
+                <div
+                  key={c.id}
+                  className={`group flex items-center rounded-lg ${conversationId === c.id ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'}`}
+                >
+                  <button
+                    onClick={() => { void openChat(c.id); setDrawer(false); }}
+                    title={c.title}
+                    className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
+                  >
+                    <MessageSquare size={13} className="mr-2 inline text-slate-500" />
+                    {c.title}
+                  </button>
+                  <button
+                    onClick={() => removeChat(c.id)}
+                    aria-label="Delete conversation"
+                    className="p-2 text-slate-600 opacity-100 transition-opacity hover:text-red-400 md:opacity-0 md:group-hover:opacity-100"
+                  >
+                    <Trash2 size={13} />
+                  </button>
+                </div>
+              ))}
+              {chats.length === 0 && (
+                <p className="px-3 py-2 text-xs text-slate-600">Your conversations will appear here.</p>
+              )}
+            </div>
+          </aside>
+        </div>
+      )}
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/60 bg-[#0b1120]/40 md:flex">
         <button
-          onClick={newChat}
+          onClick={() => { newChat(); setDrawer(false); }}
           className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
         >
           <Plus size={14} /> New chat
@@ -338,7 +385,7 @@ export default function Chat() {
               }`}
             >
               <button
-                onClick={() => openChat(c.id)}
+                onClick={() => { void openChat(c.id); setDrawer(false); }}
                 title={c.title}
                 className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
               >
@@ -360,23 +407,32 @@ export default function Chat() {
         </div>
       </aside>
       <div className="flex min-w-0 flex-1 flex-col">
-      <header className="flex items-center justify-between border-b border-slate-800/60 px-5 py-3.5">
-        <div>
-          <h1 className="font-semibold">Vortex Chat</h1>
-          <p className="text-xs text-slate-500">Powered by Groq · Llama 3.3 70B</p>
+      <header className="flex items-center justify-between gap-2 border-b border-slate-800/60 px-4 py-3 sm:px-5 sm:py-3.5">
+        <div className="flex min-w-0 items-center gap-2">
+          <button
+            onClick={() => setDrawer(true)}
+            className="rounded p-1.5 text-slate-300 hover:text-cyan-300 md:hidden"
+            aria-label="Show conversations"
+          >
+            <Menu size={20} />
+          </button>
+          <div className="min-w-0">
+            <h1 className="truncate font-semibold">Vortex Chat</h1>
+            <p className="hidden text-xs text-slate-500 sm:block">Powered by Groq · Llama 3.3 70B</p>
+          </div>
         </div>
-        <div className="flex items-center gap-2">
+        <div className="flex shrink-0 items-center gap-2">
           <button
             onClick={() => setShowKeyModal(true)}
-            className="vx-btn vx-btn-ghost px-3 py-1.5 text-xs"
+            className="vx-btn vx-btn-ghost px-2.5 py-1.5 text-xs sm:px-3"
           >
-            <KeyRound size={14} /> Groq key
+            <KeyRound size={14} /> <span className="hidden sm:inline">Groq key</span>
           </button>
           <button
             onClick={newChat}
-            className="vx-btn vx-btn-ghost px-3 py-1.5 text-xs"
+            className="vx-btn vx-btn-ghost px-2.5 py-1.5 text-xs sm:px-3"
           >
-            <Plus size={14} /> New chat
+            <Plus size={14} /> <span className="hidden sm:inline">New chat</span>
           </button>
         </div>
       </header>

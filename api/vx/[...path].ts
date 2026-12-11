@@ -926,5 +926,3 @@ async function repoTreeHandler(req: VercelRequest, res: VercelResponse, uid: str
   return json(res, 404, { error: 'Not found' });
 }
 
-
-<system-reminder>You have already read several files in this session. Do not re-read unchanged files; the prior Read result is still current. When you only need a slice of a file (a specific function, the imports, a config key, etc.), use Grep / Glob to locate it or Bash with head/tail/sed to pull just the relevant range instead of reading the whole file again.</system-reminder>
