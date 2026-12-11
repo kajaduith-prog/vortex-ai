@@ -1,6 +1,7 @@
 import { UserButton, useAuth as useClerkAuth } from '@clerk/react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
+import { QuotaProvider } from '@/context/QuotaContext';
 import { ThemeToggle } from '@/context/ThemeContext';
 import { VortexLogo } from '@/components/VortexFX';
 import Landing from '@/pages/Landing';
@@ -72,6 +73,7 @@ export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
+        <QuotaProvider>
         <Routes>
           <Route path="/" element={<Landing />} />
           <Route path="/login/*" element={<Auth mode="signin" />} />
@@ -101,6 +103,7 @@ export default function App() {
           <ThemeToggle />
           <SignedInUserButton />
         </div>
+      </QuotaProvider>
       </AuthProvider>
     </BrowserRouter>
   );

@@ -1,6 +1,13 @@
 import type { VercelRequest, VercelResponse } from '@vercel/node';
 import { sql, ensureSchema, getSettingsRow, getProfileView } from '../_lib/db.js';
 import { preflight, requireUser, requireAdmin, json, corsHeaders, getClerkEmail, isConfiguredAdmin } from '../_lib/auth.js';
+import { checkQuota, consumeQuota, peekQuota, type QuotaState } from '../_lib/quota.js';
+
+function setQuotaHeaders(res: VercelResponse, state: QuotaState) {
+  res.setHeader('X-Quota-Limit', String(state.limit));
+  res.setHeader('X-Quota-Remaining', String(state.remaining));
+  res.setHeader('X-Quota-Reset', state.resetAt);
+}
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
 
@@ -101,15 +108,13 @@ async function runChat(
       }
 
       if (aiRes.ok) {
-        if (!bypassLimit) {
-          const expired = new Date(profile.messages_reset_at).getTime() < Date.now() - 24 * 3600 * 1000;
-          if (expired) {
-            await sql`UPDATE users SET message_count = 1, messages_reset_at = now() WHERE id = ${uid}`;
-          } else {
-            await sql`UPDATE users SET message_count = message_count + 1 WHERE id = ${uid}`;
-          }
-        }
+        let quota: QuotaState | null = null;
+        if (!bypassLimit) quota = await consumeQuota(uid, profile);
         const data = await aiRes.json();
+        if (quota) {
+          setQuotaHeaders(res, quota);
+          data.quota = { used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt };
+        }
         res.setHeader('Cache-Control', 'no-store');
         return json(res, 200, data);
       }
@@ -141,18 +146,17 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
   if (!profile) return json(res, 404, { error: 'Profile not found — call /api/users/sync first' });
   const settings = await getSettingsRow();
 
-  // Admins are unlimited; everyone else gets their daily_limit (default 200).
+  // Admins are unlimited; everyone else gets their daily_limit (default 200),
+  // enforced by the server-side UTC-keyed counter (Upstash-backed).
   const bypassLimit = profile.role === 'admin';
-  if (!bypassLimit) {
-    const reset = new Date(profile.messages_reset_at);
-    const windowExpired = reset.getTime() < Date.now() - 24 * 3600 * 1000;
-    const used = windowExpired ? 0 : profile.message_count;
-    if (used >= profile.daily_limit) {
-      return json(res, 429, {
-        error: 'Daily limit reached (200 messages or generations per day). Come back tomorrow or ask an admin for a higher limit.',
-        limit_reached: true,
-      });
-    }
+  const { allowed, state } = await checkQuota(uid, profile);
+  setQuotaHeaders(res, state);
+  if (!allowed) {
+    return json(res, 429, {
+      error: 'Daily limit reached. Resets at 00:00 UTC.',
+      limit_reached: true,
+      quota: { used: state.used, limit: state.limit, remaining: 0, resetAt: state.resetAt },
+    });
   }
 
   const envGroq = process.env.GROQ_API_KEY?.trim() || null;
@@ -210,6 +214,98 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
   return await runChat(res, {
     uid, providers: ordered, model, messages, mode, systemPrompt, maxTokens, aggressive, bypassLimit, profile,
   });
+}
+
+/** Deep Search: scrape DuckDuckGo HTML for top results, then synthesize via the chat lane. */
+async function deepSearchHandler(req: VercelRequest, res: VercelResponse, uid: string) {
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const query = typeof body.query === 'string' ? body.query.trim().slice(0, 500) : '';
+  if (!query) return json(res, 400, { error: 'Please enter a search query.' });
+
+  let html = '';
+  try {
+    const ddg = await fetch(
+      `https://html.duckduckgo.com/html/?q=${encodeURIComponent(query)}`,
+      { headers: { 'User-Agent': 'Mozilla/5.0 (compatible; VortexAI/1.0)' } },
+    );
+    if (ddg.ok) html = await ddg.text();
+  } catch (err) {
+    console.error('[deepsearch] scrape failed:', (err as Error).message);
+  }
+
+  const results: Array<{ title: string; url: string; snippet: string }> = [];
+  const re = /<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)<\/a>[\s\S]*?class="result__snippet"[^>]*>([\s\S]*?)<\/a>/g;
+  let m: RegExpExecArray | null;
+  while ((m = re.exec(html)) !== null && results.length < 8) {
+    const strip = (s: string) => s.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&#x27;|&#39;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim();
+    let url = m[1];
+    if (url.startsWith('//')) url = 'https:' + url;
+    const uddg = /uddg=([^&]+)/.exec(url);
+    if (uddg) url = decodeURIComponent(uddg[1]);
+    if (!url.startsWith('http')) continue;
+    results.push({ title: strip(m[2]).slice(0, 200), url, snippet: strip(m[3]).slice(0, 400) });
+  }
+
+  // Summarize through the same provider lane as chat, with citations.
+  const profile = (await sql`SELECT role, message_count, messages_reset_at, daily_limit, own_groq_key FROM users WHERE id = ${uid}`)[0];
+  if (!profile) return json(res, 404, { error: 'Profile not found' });
+  const settings = await getSettingsRow();
+  const bypassLimit = profile.role === 'admin';
+  const { allowed, state } = await checkQuota(uid, profile);
+  setQuotaHeaders(res, state);
+  if (!allowed) {
+    return json(res, 429, {
+      error: 'Daily limit reached. Resets at 00:00 UTC.',
+      limit_reached: true,
+      quota: { used: state.used, limit: state.limit, remaining: 0, resetAt: state.resetAt },
+    });
+  }
+
+  const envGroq = process.env.GROQ_API_KEY?.trim() || null;
+  const envGemini = (process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY || '').trim() || null;
+  const envOpenRouter = process.env.OPENROUTER_API_KEY?.trim() || null;
+  const providers = [
+    { name: 'groq', endpoint: GROQ_ENDPOINT, keys: [profile.own_groq_key?.trim(), settings?.groq_api_key?.trim(), envGroq] },
+    { name: 'gemini', endpoint: GEMINI_ENDPOINT, keys: [settings?.gemini_api_key?.trim(), envGemini] },
+    { name: 'openrouter', endpoint: OPENROUTER_ENDPOINT, keys: [settings?.openrouter_api_key?.trim(), envOpenRouter] },
+  ].filter((pv) => pv.keys.some((k) => k));
+  if (!providers.length) return json(res, 503, { error: 'No AI provider key is configured.', no_key: true });
+
+  const contextBlock = results.length
+    ? results.map((r, i) => `[${i + 1}] ${r.title}\n${r.url}\n${r.snippet}`).join('\n\n')
+    : 'No live results were retrievable. Answer from general knowledge and say so.';
+  const messages: ChatMessage[] = [
+    { role: 'system', content: 'You are Vortex Deep Search. Synthesize the provided web results into a thorough, well-structured answer. Cite sources inline as [1], [2] matching the numbered results. Be concrete and factual.' },
+    { role: 'user', content: `Query: ${query}\n\nWeb results:\n\n${contextBlock}` },
+  ];
+
+  let lastError = 'No AI provider accepted the request.';
+  for (const provider of providers) {
+    for (const key of provider.keys) {
+      if (!key) continue;
+      const payloadModel = modelFits(provider.name, PROVIDER_DEFAULT_MODEL[provider.name] ?? 'groq')
+        ? (PROVIDER_DEFAULT_MODEL[provider.name] ?? 'groq')
+        : PROVIDER_DEFAULT_MODEL[provider.name] ?? 'groq';
+      try {
+        const aiRes = await fetch(provider.endpoint, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
+          body: JSON.stringify({ model: payloadModel, messages, max_tokens: 2048, temperature: 0.5 }),
+        });
+        if (aiRes.ok) {
+          const data = await aiRes.json();
+          const text = data?.choices?.[0]?.message?.content ?? '';
+          if (!bypassLimit) await consumeQuota(uid, profile);
+          return json(res, 200, { results, answer: text, quota: { used: state.used + (bypassLimit ? 0 : 1), limit: state.limit, remaining: Math.max(0, state.remaining - 1), resetAt: state.resetAt } });
+        }
+        lastError = `The ${provider.name} provider rejected the request (HTTP ${aiRes.status}).`;
+      } catch (err) {
+        lastError = `Could not reach the ${provider.name} provider.`;
+      }
+    }
+  }
+  return json(res, 502, { error: lastError });
 }
 
 async function configHandler(_req: VercelRequest, res: VercelResponse) {
@@ -628,9 +724,23 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   const segs = requestPath.split('/').filter(Boolean).map((segment) => decodeURIComponent(segment));
 
   // Public routes first.
+  if (segs[0] === 'quota') {
+    const auth = await requireUser(req);
+    if (!auth) return json(res, 401, { error: 'Authentication required' });
+    const profile = (await sql`SELECT role, message_count, messages_reset_at, daily_limit FROM users WHERE id = ${auth.userId}`)[0];
+    if (!profile) return json(res, 404, { error: 'Profile not found' });
+    const state = await peekQuota(auth.userId, profile);
+    res.setHeader('Cache-Control', 'no-store');
+    return json(res, 200, { quota: { used: state.used, limit: state.limit, remaining: state.remaining, resetAt: state.resetAt, unlimited: state.unlimited } });
+  }
   if (segs[0] === 'config') return configHandler(req, res);
   if (segs[0] === 'crypto') return cryptoHandler(req, res);
   if (segs[0] === 'settings') return settingsHandler(req, res);
+  if (segs[0] === 'deepsearch') {
+    const auth = await requireUser(req);
+    if (!auth) return json(res, 401, { error: 'Authentication required' });
+    return deepSearchHandler(req, res, auth.userId);
+  }
   if (segs[0] === 'chat') {
     const auth = await requireUser(req);
     if (!auth) return json(res, 401, { error: 'Authentication required' });

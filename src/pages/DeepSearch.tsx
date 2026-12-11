@@ -1,11 +1,12 @@
 import { useState, type FormEvent } from 'react';
-import { Search, Globe, Loader2 } from 'lucide-react';
+import { Search, Loader2, ExternalLink } from 'lucide-react';
 import { api } from '@/lib/api';
 import { VortexLogo } from '@/components/VortexFX';
 import { useAuth } from '@/context/AuthContext';
-import GroqKeyModal from '@/components/GroqKeyModal';
+import { useQuota } from '@/context/QuotaContext';
 
-type Answer = { query: string; text: string };
+type SearchResult = { title: string; url: string; snippet: string };
+type Answer = { query: string; text: string; results: SearchResult[] };
 
 const EXAMPLES = [
   'What are the latest breakthroughs in fusion energy?',
@@ -15,12 +16,12 @@ const EXAMPLES = [
 ];
 
 export default function DeepSearch() {
-  const { profile, refreshProfile, getToken } = useAuth();
+  const { refreshProfile, getToken } = useAuth();
+  const quota = useQuota();
   const [query, setQuery] = useState('');
   const [busy, setBusy] = useState(false);
   const [answers, setAnswers] = useState<Answer[]>([]);
   const [error, setError] = useState<string | null>(null);
-  const [showKeyModal, setShowKeyModal] = useState(false);
 
   async function run(e?: { preventDefault: () => void }, q?: string) {
     e?.preventDefault();
@@ -33,87 +34,67 @@ export default function DeepSearch() {
     try {
       const token = await getToken();
       if (!token) throw new Error('Please sign in to use Deep Search.');
+      quota.consume();
 
-      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/vx/chat', {
+      const body = await api<{ answer?: string; results?: SearchResult[]; quota?: unknown }>('/api/vx/deepsearch', {
         method: 'POST',
         token,
-        body: JSON.stringify({
-          model: 'llama-3.3-70b-versatile',
-          max_tokens: 2048,
-          messages: [
-              {
-                role: 'system',
-                content:
-                  'You are Vortex Deep Search, a research assistant. Give a thorough, well-structured synthesis of the topic: key facts, current state, notable numbers, competing viewpoints, and a short takeaway list. Use short markdown-free sections with clear headings. Be concrete and cite sources by name where relevant.',
-              },
-              { role: 'user', content: `Research this thoroughly: ${text}` },
-            ],
-          }),
+        body: JSON.stringify({ query: text }),
       });
+      if (body.quota) quota.applyServer(body.quota);
+      if (!body.answer) throw new Error('The search returned an empty result. Try again.');
 
-      const reply: string = body?.choices?.[0]?.message?.content ?? '';
-      if (!reply) throw new Error('The search returned an empty result. Try again.');
-
-      setAnswers((a) => [{ query: text, text: reply }, ...a]);
+      setAnswers((a) => [{ query: text, text: body.answer!, results: body.results ?? [] }, ...a]);
       await refreshProfile();
     } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Something went wrong.';
-      if ((err as { body?: { limit_reached?: boolean } })?.body?.limit_reached) setShowKeyModal(true);
-      setError(msg);
+      const status = (err as { status?: number }).status;
+      if (status === 429) quota.applyServer((err as { body?: { quota?: unknown } }).body?.quota);
+      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      quota.rollback();
     } finally {
       setBusy(false);
     }
   }
 
-  const limitReached = !!profile && profile.role !== 'admin' && profile.message_count >= profile.daily_limit;
+  const limitReached = !quota.unlimited && quota.remaining <= 0;
 
   return (
     <div className="px-4 py-6 sm:px-8">
       <header className="mb-6">
         <h1 className="flex items-center gap-2 text-xl font-semibold">
-          <Globe size={20} className="text-orange-300" /> Deep Search
+          <Search size={20} className="text-cyan-300" /> Deep Search
         </h1>
-        <p className="text-sm text-slate-500">
-          AI-assisted research that synthesizes a real answer, not a link list.
-        </p>
+        <p className="text-sm text-slate-500">Live web results, synthesized with citations.</p>
       </header>
 
-      <form onSubmit={(e) => run(e)} className="vx-card space-y-3 p-5">
-        <div className="flex items-center gap-2">
-          <Search size={18} className="ml-3 shrink-0 text-slate-500" />
+      <form onSubmit={run} className="space-y-3">
+        <div className="flex gap-2">
           <input
             value={query}
             onChange={(e) => setQuery(e.target.value)}
-            placeholder="Ask a research question…"
+            placeholder={limitReached ? 'Daily limit reached' : 'Research a topic…'}
             disabled={busy || limitReached}
-            className="vx-input border-0 bg-transparent focus:ring-0"
+            className="vx-input flex-1"
           />
-          <button
-            type="submit"
-            disabled={busy || limitReached || !query.trim()}
-            className="vx-btn vx-btn-primary shrink-0"
-          >
+          <button type="submit" disabled={busy || limitReached || !query.trim()} className="vx-btn vx-btn-primary px-4">
             {busy ? <Loader2 size={16} className="animate-spin" /> : <Search size={16} />}
-            {busy ? 'Researching…' : 'Search'}
           </button>
         </div>
         <div className="flex flex-wrap gap-2">
           {EXAMPLES.map((ex) => (
             <button
-              type="button"
               key={ex}
-              onClick={() => run(undefined, ex)} // q passed directly
+              type="button"
+              onClick={() => run(undefined, ex)}
               disabled={busy || limitReached}
-              className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-400 transition-colors hover:border-orange-500/40 hover:text-orange-300"
+              className="rounded-full border border-slate-700 px-3 py-1 text-xs text-slate-400 transition-colors hover:border-cyan-500/40 hover:text-orange-300"
             >
               {ex}
             </button>
           ))}
         </div>
         {limitReached && (
-          <p className="text-xs text-amber-300">
-            Daily limit reached — add your Groq key or come back tomorrow.
-          </p>
+          <p className="text-xs text-amber-300">Daily limit reached — resets at 00:00 UTC.</p>
         )}
         {error && (
           <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-sm text-red-300">
@@ -134,11 +115,29 @@ export default function DeepSearch() {
           <div key={`${a.query}-${i}`} className="vx-card fade-up p-5">
             <h2 className="mb-2 text-sm font-medium text-cyan-300">{a.query}</h2>
             <p className="whitespace-pre-wrap text-sm leading-relaxed text-slate-300">{a.text}</p>
+            {a.results.length > 0 && (
+              <div className="mt-4 border-t border-slate-800 pt-3">
+                <p className="mb-2 text-xs font-medium text-slate-500">Sources</p>
+                <ul className="space-y-1.5">
+                  {a.results.map((r) => (
+                    <li key={r.url} className="text-xs">
+                      <a
+                        href={r.url}
+                        target="_blank"
+                        rel="noreferrer noopener"
+                        className="inline-flex items-center gap-1 text-cyan-400 hover:text-cyan-300"
+                      >
+                        <ExternalLink size={11} />
+                        <span className="truncate">{r.title || r.url}</span>
+                      </a>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+            )}
           </div>
         ))}
       </div>
-
-      {showKeyModal && <GroqKeyModal onClose={() => setShowKeyModal(false)} />}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { VortexBackground, VortexLogo, PulseDot } from '@/components/VortexFX';
 import { useAuth } from '@/context/AuthContext';
+import { QuotaBadge } from '@/components/QuotaBadge';
 import { api } from '@/lib/api';
 import type { AppSettings } from '@/lib/api-types';
 
@@ -18,42 +19,6 @@ const nav = [
   { to: '/dashboard/crypto', label: 'Crypto Tracker', icon: LineChart },
   { to: '/dashboard/search', label: 'Deep Search', icon: Search },
 ];
-
-function UsageMeter() {
-  const { profile } = useAuth();
-  if (!profile) return null;
-  if (profile.role === 'admin') {
-    return (
-      <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3 text-xs">
-        <span className="text-slate-400">Daily messages</span>
-        <span className="float-right font-medium text-emerald-400">Unlimited · Admin</span>
-      </div>
-    );
-  }
-  const pct = Math.min(100, (profile.message_count / profile.daily_limit) * 100);
-  const low = pct >= 90;
-  return (
-    <div className="rounded-lg border border-slate-800 bg-slate-900/50 p-3">
-      <div className="mb-1.5 flex items-center justify-between text-xs">
-        <span className="text-slate-400">Daily messages</span>
-        <span className={low ? 'text-red-400' : 'text-cyan-300'}>
-          {profile.message_count}/{profile.daily_limit}
-        </span>
-      </div>
-      <div className="h-1.5 overflow-hidden rounded-full bg-slate-800">
-        <div
-          className="h-full rounded-full transition-all duration-500"
-          style={{
-            width: `${pct}%`,
-            background: low
-              ? 'linear-gradient(90deg, #f87171, #fb923c)'
-              : 'linear-gradient(90deg, #0ea5e9, #22d3ee)',
-          }}
-        />
-      </div>
-    </div>
-  );
-}
 
 export default function Dashboard() {
   const { profile, signOut } = useAuth();
@@ -104,7 +69,7 @@ export default function Dashboard() {
       ))}
 
       <div className="mt-auto space-y-2">
-        <UsageMeter />
+        <QuotaBadge variant="sidebar" />
         {isAdmin && (
           <NavLink
             to="/dashboard/admin"
@@ -154,13 +119,9 @@ export default function Dashboard() {
           <VortexLogo size={24} />
           <span className="font-bold">Vortex <span className="text-gradient">AI</span></span>
         </div>
-        <div className="flex items-center gap-1.5 text-xs text-slate-400">
+        <div className="flex items-center gap-1.5">
           <Zap size={14} className="text-cyan-400" />
-          {profile?.role === 'admin'
-            ? 'Unlimited'
-            : profile?.daily_limit
-              ? `${Math.max(0, profile.daily_limit - profile.message_count)} left`
-              : ''}
+          <QuotaBadge variant="header" />
         </div>
       </div>
 

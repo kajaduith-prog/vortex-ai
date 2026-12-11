@@ -4,6 +4,7 @@ import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { VortexLogo } from '@/components/VortexFX';
 import GroqKeyModal from '@/components/GroqKeyModal';
+import { useQuota } from '@/context/QuotaContext';
 
 type Msg = { role: 'user' | 'assistant'; content: string };
 type ChatRow = { id: string; title: string; created_at: string };
@@ -17,6 +18,7 @@ const SUGGESTIONS = [
 
 export default function Chat() {
   const { profile, refreshProfile, getToken } = useAuth();
+  const quota = useQuota();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
@@ -94,6 +96,7 @@ export default function Chat() {
 
     const nextMessages: Msg[] = [...messages, { role: 'user', content }];
     setMessages(nextMessages);
+    quota.consume();
 
     try {
       const token = await getToken();
@@ -116,7 +119,7 @@ export default function Chat() {
         body: JSON.stringify({ role: 'user', content }),
       });
 
-      const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/vx/chat', {
+      const body = await api<{ choices?: Array<{ message?: { content?: string } }>; quota?: unknown }>('/api/vx/chat', {
         method: 'POST',
         token,
         body: JSON.stringify({
@@ -124,6 +127,7 @@ export default function Chat() {
           model: 'llama-3.1-8b-instant',
         }),
       });
+      if (body.quota) quota.applyServer(body.quota);
 
       const reply: string = body?.choices?.[0]?.message?.content ?? '';
       if (!reply) throw new Error('The AI returned an empty response. Try again.');
@@ -136,15 +140,17 @@ export default function Chat() {
       });
       await refreshProfile();
     } catch (err) {
+      const status = (err as { status?: number }).status;
+      if (status === 429) quota.applyServer((err as { body?: { quota?: unknown } }).body?.quota);
       setError(err instanceof Error ? err.message : 'Something went wrong.');
       setMessages((m) => m.slice(0, nextMessages.length - 1));
+      quota.rollback();
     } finally {
       setBusy(false);
     }
   }
 
-  const limitReached =
-    !!profile && profile.role !== 'admin' && profile.message_count >= profile.daily_limit;
+  const limitReached = !quota.unlimited && quota.remaining <= 0;
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] md:h-screen">
@@ -292,11 +298,11 @@ export default function Chat() {
           </button>
         </div>
         <p className="mx-auto mt-2 max-w-3xl text-center text-[11px] text-slate-600">
-          {profile
-            ? profile.role === 'admin' || profile.message_count < profile.daily_limit
-              ? `${profile.daily_limit - profile.message_count} messages left today`
-              : 'Limit reached'
-            : 'Sign in to chat'}
+          {quota.unlimited
+            ? 'Unlimited messages · Admin'
+            : limitReached
+              ? `Daily limit reached — resets in ${quota.countdown}`
+              : `${quota.remaining} messages left today`}
         </p>
       </form>
 
