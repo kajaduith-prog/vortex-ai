@@ -1,12 +1,15 @@
-import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare } from 'lucide-react';
+import { memo, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X } from 'lucide-react';
+import { compressImage, MAX_IMAGES, validateImage, type AttachedImage } from '@/lib/chat-images';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
 import { VortexLogo } from '@/components/VortexFX';
 import GroqKeyModal from '@/components/GroqKeyModal';
 import { useQuota } from '@/context/QuotaContext';
+import { CodeBlock, CodeMessageBar, parseFences } from '@/components/CodeBlock';
+import { FLAGS } from '@/lib/flags';
 
-type Msg = { role: 'user' | 'assistant'; content: string };
+type Msg = { role: 'user' | 'assistant'; content: string; images?: Array<{ name: string; dataUrl: string }> };
 type ChatRow = { id: string; title: string; created_at: string };
 
 const SUGGESTIONS = [
@@ -16,6 +19,45 @@ const SUGGESTIONS = [
   'Summarize the pros and cons of remote work',
 ];
 
+const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: string) => void }) {
+  const snippets = FLAGS.CHAT_CODE_BLOCK && m.role === 'assistant' ? parseFences(m.content) : [];
+  return (
+    <div className={`fade-up flex gap-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
+      {m.role === 'assistant' && <VortexLogo size={30} />}
+      <div
+        className={`max-w-[80%] rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+          m.role === 'user'
+            ? 'bg-gradient-to-br from-sky-600 to-cyan-600 text-white'
+            : 'vx-card text-slate-200'
+        }`}
+      >
+        {m.images?.length ? (
+          <div className={`mb-2 flex flex-wrap gap-2 ${m.role === 'user' ? 'justify-end' : ''}`}>
+            {m.images.map((im, ii) => (
+              <button key={ii} onClick={() => onImage(im.dataUrl)} className="overflow-hidden rounded-lg border border-white/20">
+                <img src={im.dataUrl} alt={im.name} className="h-20 w-20 object-cover" />
+              </button>
+            ))}
+          </div>
+        ) : null}
+        {snippets.length === 0 ? (
+          <span className="whitespace-pre-wrap">{m.content}</span>
+        ) : (
+          <>
+            {m.content.split(/```[sS]*?```/).map((prose, pi) => (
+              <span key={pi}>
+                {prose.trim() && <span className="block whitespace-pre-wrap">{prose.trim()}</span>}
+                {snippets[pi] && <CodeBlock snippet={snippets[pi]} />}
+              </span>
+            ))}
+            <div className="mt-2"><CodeMessageBar snippets={snippets} /></div>
+          </>
+        )}
+      </div>
+    </div>
+  );
+});
+
 export default function Chat() {
   const { profile, refreshProfile, getToken } = useAuth();
   const quota = useQuota();
@@ -24,13 +66,44 @@ export default function Chat() {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [showKeyModal, setShowKeyModal] = useState(false);
+  const abortRef = useRef<AbortController | null>(null);
   const [conversationId, setConversationId] = useState<string | null>(null);
+  const [attached, setAttached] = useState<AttachedImage[]>([]);
+  const [dragOver, setDragOver] = useState(false);
+  const [lightbox, setLightbox] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
   const [chats, setChats] = useState<ChatRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // Warm connections + a 1-token prewarm call so the first real message is faster.
+  useEffect(() => {
+    for (const href of ['https://api.groq.com', 'https://generativelanguage.googleapis.com']) {
+      const l = document.createElement('link');
+      l.rel = 'preconnect';
+      l.href = href;
+      l.crossOrigin = 'anonymous';
+      document.head.appendChild(l);
+    }
+    let aborted = false;
+    (async () => {
+      try {
+        const token = await getToken();
+        if (!token || aborted) return;
+        await api('/api/vx/chat', {
+          method: 'POST', token,
+          body: JSON.stringify({ messages: [{ role: 'user', content: 'hi' }], max_tokens: 1 }),
+        });
+      } catch { /* prewarm is best-effort */ }
+    })();
+    return () => { aborted = true; };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Load the signed-in user's saved conversations (and refresh when the active
   // chat changes, so a freshly created chat appears in the list).
@@ -74,6 +147,25 @@ export default function Chat() {
     setError(null);
   }
 
+  async function attachFiles(files: FileList | File[] | null) {
+    if (!files || !files.length) return;
+    const room = MAX_IMAGES - attached.length;
+    const list = Array.from(files).slice(0, Math.max(0, room));
+    for (const file of list) {
+      const invalid = validateImage(file);
+      if (invalid) {
+        setError(invalid);
+        continue;
+      }
+      try {
+        const dataUrl = await compressImage(file);
+        setAttached((a) => (a.length >= MAX_IMAGES ? a : [...a, { id: dataUrl.slice(-16) + file.name, name: file.name, dataUrl }]));
+      } catch (err) {
+        setError(err instanceof Error ? err.message : 'Could not attach that image.');
+      }
+    }
+  }
+
   async function removeChat(id: string) {
     try {
       const token = await getToken();
@@ -90,12 +182,15 @@ export default function Chat() {
     e?.preventDefault();
     const content = (text ?? input).trim();
     if (!content || busy) return;
+    abortRef.current?.abort();
     setInput('');
     setError(null);
     setBusy(true);
 
-    const nextMessages: Msg[] = [...messages, { role: 'user', content }];
+    const images = attached.map((a) => ({ name: a.name, dataUrl: a.dataUrl }));
+    const nextMessages: Msg[] = [...messages, { role: 'user', content, images }];
     setMessages(nextMessages);
+    setAttached([]);
     quota.consume();
 
     try {
@@ -119,20 +214,90 @@ export default function Chat() {
         body: JSON.stringify({ role: 'user', content }),
       });
 
-      const body = await api<{ choices?: Array<{ message?: { content?: string } }>; quota?: unknown }>('/api/vx/chat', {
+      const controller = new AbortController();
+      abortRef.current = controller;
+      let streamed = '';
+      const streamRes = await fetch('/api/vx/chat', {
         method: 'POST',
-        token,
+        headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
-          messages: nextMessages.slice(-20),
+          stream: true,
+          messages: nextMessages.slice(-20).map((m) => ({
+            role: m.role,
+            content: m.content,
+            ...(m.images?.length ? { images: m.images.map((im) => im.dataUrl) } : {}),
+          })),
           model: 'llama-3.1-8b-instant',
         }),
+        signal: controller.signal,
       });
-      if (body.quota) quota.applyServer(body.quota);
+      if (!streamRes.ok) {
+        const errBody = await streamRes.json().catch(() => ({}));
+        const err = new Error(errBody?.error ?? `Request failed (${streamRes.status})`) as Error & { status?: number; body?: unknown };
+        err.status = streamRes.status;
+        err.body = errBody;
+        throw err;
+      }
+      if (streamRes.headers.get('x-quota-remaining')) {
+        quota.applyServer({
+          used: Number(streamRes.headers.get('x-quota-limit') ?? quota.limit) - Number(streamRes.headers.get('x-quota-remaining') ?? 0),
+          limit: Number(streamRes.headers.get('x-quota-limit') ?? quota.limit),
+          remaining: Number(streamRes.headers.get('x-quota-remaining') ?? 0),
+          resetAt: streamRes.headers.get('x-quota-reset') ?? undefined,
+        });
+      }
 
-      const reply: string = body?.choices?.[0]?.message?.content ?? '';
+      const reader = streamRes.body?.getReader();
+      const decoder = new TextDecoder();
+      let buffer = '';
+      let pending = '';
+      let raf = 0;
+      const flush = () => {
+        raf = 0;
+        if (!pending) return;
+        setMessages((m) => {
+          const next = [...m];
+          const last = next[next.length - 1];
+          if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: pending };
+          return next;
+        });
+      };
+      const reply = await (async () => {
+        // seed an empty assistant bubble that streams into place
+        setMessages((m) => [...m, { role: 'assistant', content: '' }]);
+        if (reader) {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            buffer += decoder.decode(value, { stream: true });
+            const lines = buffer.split('\n\n');
+            buffer = lines.pop() ?? '';
+            for (const line of lines) {
+              const data = line.replace(/^data: /, '').trim();
+              if (!data || data === '[DONE]') continue;
+              try {
+                const parsed = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
+                streamed += parsed.choices?.[0]?.delta?.content ?? '';
+                pending = streamed;
+                if (!raf) raf = requestAnimationFrame(flush);
+              } catch { /* partial chunk */ }
+            }
+          }
+        } else {
+          const data = await streamRes.json();
+          streamed = data?.choices?.[0]?.message?.content ?? '';
+        }
+        if (raf) cancelAnimationFrame(raf);
+        return streamed;
+      })();
       if (!reply) throw new Error('The AI returned an empty response. Try again.');
 
-      setMessages((m) => [...m, { role: 'assistant', content: reply }]);
+      setMessages((m) => {
+        const next = [...m];
+        const last = next[next.length - 1];
+        if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: reply };
+        return next;
+      });
       await api(`/api/vx/chats/${chatId}/messages`, {
         method: 'POST',
         token,
@@ -142,7 +307,10 @@ export default function Chat() {
     } catch (err) {
       const status = (err as { status?: number }).status;
       if (status === 429) quota.applyServer((err as { body?: { quota?: unknown } }).body?.quota);
-      setError(err instanceof Error ? err.message : 'Something went wrong.');
+      const body = (err as { body?: { limit_reached?: boolean; no_key?: boolean } }).body;
+      if (status === 502) setError('All providers are rate limited or unavailable right now. The app tried each configured provider — wait a moment and try again.');
+      else if (status === 503 && body?.no_key) setError('No provider keys are configured. An admin can add keys in Settings → Docs.');
+      else setError(err instanceof Error ? err.message : 'Something went wrong.');
       setMessages((m) => m.slice(0, nextMessages.length - 1));
       quota.rollback();
     } finally {
@@ -234,18 +402,7 @@ export default function Chat() {
           )}
 
           {messages.map((m, i) => (
-            <div key={i} className={`fade-up flex gap-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
-              {m.role === 'assistant' && <VortexLogo size={30} />}
-              <div
-                className={`max-w-[80%] whitespace-pre-wrap rounded-2xl px-4 py-3 text-sm leading-relaxed ${
-                  m.role === 'user'
-                    ? 'bg-gradient-to-br from-sky-600 to-cyan-600 text-white'
-                    : 'vx-card text-slate-200'
-                }`}
-              >
-                {m.content}
-              </div>
-            </div>
+            <Bubble key={i} m={m} onImage={setLightbox} />
           ))}
 
           {busy && (
@@ -268,8 +425,63 @@ export default function Chat() {
         </div>
       </div>
 
-      <form onSubmit={send} className="border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md">
+      {lightbox && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/80 p-8" onClick={() => setLightbox(null)}>
+          <img src={lightbox} alt="Attachment" className="max-h-full max-w-full rounded-lg object-contain" />
+          <button className="absolute right-4 top-4 rounded-full bg-slate-800 p-2 text-slate-300 hover:text-white" aria-label="Close">
+            <X size={18} />
+          </button>
+        </div>
+      )}
+
+      <form
+        onSubmit={send}
+        onDragOver={(e: DragEvent) => { e.preventDefault(); setDragOver(true); }}
+        onDragLeave={() => setDragOver(false)}
+        onDrop={(e: DragEvent) => { e.preventDefault(); setDragOver(false); void attachFiles(e.dataTransfer.files); }}
+        onPaste={(e) => {
+          const items = Array.from(e.clipboardData?.items ?? []).filter((it) => it.kind === 'file');
+          if (!items.length) return;
+          e.preventDefault();
+          void attachFiles(items.map((it) => it.getAsFile()).filter((f): f is File => !!f));
+        }}
+        className={`border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md ${dragOver ? 'ring-2 ring-inset ring-cyan-500/60' : ''}`}
+      >
+        {attached.length > 0 && (
+          <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2">
+            {attached.map((a) => (
+              <div key={a.id} className="group relative">
+                <img src={a.dataUrl} alt={a.name} className="h-16 w-16 rounded-lg border border-slate-700 object-cover" />
+                <button
+                  type="button"
+                  onClick={() => setAttached((list) => list.filter((x) => x.id !== a.id))}
+                  className="absolute -right-1.5 -top-1.5 rounded-full bg-slate-800 p-0.5 text-slate-300 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
+                  aria-label="Remove attachment"
+                >
+                  <X size={12} />
+                </button>
+              </div>
+            ))}
+          </div>
+        )}
         <div className="mx-auto flex max-w-3xl items-end gap-2">
+          <input
+            ref={fileInput}
+            type="file"
+            accept="image/png,image/jpeg,image/webp,image/gif"
+            multiple
+            hidden
+            onChange={(e) => { void attachFiles(e.target.files); e.target.value = ''; }}
+          />
+          <button
+            type="button"
+            onClick={() => fileInput.current?.click()}
+            disabled={busy || limitReached || attached.length >= MAX_IMAGES}
+            className="vx-btn vx-btn-ghost h-[42px] px-3 disabled:opacity-40"
+            aria-label="Attach images"
+          >
+            <Paperclip size={16} />
+          </button>
           <textarea
             rows={1}
             value={input}

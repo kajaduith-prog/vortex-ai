@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { Download, FolderGit2, Sparkles, FileCode2, ChevronDown, Cpu, Play, Code2, RefreshCw } from 'lucide-react';
 import { api } from '@/lib/api';
+import JSZip from 'jszip';
 import { useAuth } from '@/context/AuthContext';
 import { VortexLogo } from '@/components/VortexFX';
 
@@ -168,6 +169,12 @@ export default function Agent() {
   const [model, setModel] = useState(CODE_MODELS[0].id);
   const [engineReady, setEngineReady] = useState<boolean | null>(null);
   const [view, setView] = useState<ViewMode>('preview');
+  const [repoInput, setRepoInput] = useState('');
+  const [repoFiles, setRepoFiles] = useState<Array<{ path: string; size: number }>>([]);
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [repoBusy, setRepoBusy] = useState(false);
+  const [repoFilter, setRepoFilter] = useState('');
+  const [repoError, setRepoError] = useState<string | null>(null);
   const [previewKey, setPreviewKey] = useState(0);
   const previewDoc = files.length > 0 ? buildPreviewDoc(files) : '';
 
@@ -205,6 +212,46 @@ export default function Agent() {
     };
   }, [getToken]);
 
+  function repoCacheKey(repo: string) {
+    return 'vx:repo:' + repo.toLowerCase();
+  }
+
+  async function loadRepo() {
+    const repo = repoInput.trim();
+    if (!repo || repoBusy) return;
+    setRepoBusy(true);
+    setRepoError(null);
+    try {
+      const cacheRaw = localStorage.getItem(repoCacheKey(repo));
+      if (cacheRaw) {
+        const cached = JSON.parse(cacheRaw) as { at: number; files: Array<{ path: string; size: number }> };
+        if (Date.now() - cached.at < 30 * 60 * 1000 && Array.isArray(cached.files)) {
+          setRepoFiles(cached.files);
+          setSelected(new Set(cached.files.slice(0, 40).map((f) => f.path)));
+          return;
+        }
+      }
+    } catch { /* cache unreadable — refetch */ }
+    try {
+      const token = await getToken();
+      if (!token) throw new Error('Sign in to load a repository.');
+      const pat = localStorage.getItem('vx:github-pat') ?? '';
+      const data = await api<{ files: Array<{ path: string; size: number }>; error?: string }>('/api/vx/repotree', {
+        method: 'POST', token,
+        body: JSON.stringify({ repo, pat: pat || undefined }),
+      });
+      setRepoFiles(data.files ?? []);
+      setSelected(new Set((data.files ?? []).slice(0, 40).map((f) => f.path)));
+      try {
+        localStorage.setItem(repoCacheKey(repo), JSON.stringify({ at: Date.now(), files: data.files ?? [] }));
+      } catch { /* storage full */ }
+    } catch (err) {
+      setRepoError(err instanceof Error ? err.message : 'Could not load the repository.');
+    } finally {
+      setRepoBusy(false);
+    }
+  }
+
   async function loadProject(p: Project) {
     setFiles(p.files);
     setReplyText('');
@@ -236,6 +283,30 @@ export default function Agent() {
       const token = await getToken();
       if (!token) throw new Error('Please sign in to use the coding agent.');
 
+      let repoContext = '';
+      if (selected.size > 0) {
+        const token2 = await getToken();
+        const pat = localStorage.getItem('vx:github-pat') ?? '';
+        const repo = repoInput.trim().replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '');
+        const parts = repo.split('/');
+        if (token2 && parts.length >= 2) {
+          try {
+            const raw = await fetch(`https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/HEAD/${encodeURIComponent('')}`).catch(() => null);
+            void raw;
+            const wanted = Array.from(selected).slice(0, 40);
+            const contents: string[] = [];
+            for (const path of wanted) {
+              try {
+                const fr = await fetch(`https://raw.githubusercontent.com/${parts[0]}/${parts[1]}/HEAD/${path.split('/').map(encodeURIComponent).join('/')}`);
+                if (fr.ok) contents.push(`--- ${path} ---\n` + (await fr.text()).slice(0, 6000));
+              } catch { /* skip missing file */ }
+            }
+            if (contents.length) repoContext = `\n\nExisting repository context (reference these files and conventions):\n\n${contents.join('\n\n')}`;
+          } catch { /* context optional */ }
+        }
+        void pat;
+      }
+
       const body = await api<{ choices?: Array<{ message?: { content?: string } }> }>('/api/vx/chat', {
         method: 'POST',
         token,
@@ -247,7 +318,7 @@ export default function Agent() {
               {
                 role: 'user',
                 content:
-                  `You are Vortex Agent, an expert full-stack engineer. Build a COMPLETE, working front-end project for this request: "${task}"\n\n` +
+                  `You are Vortex Agent, an expert full-stack engineer. Build a COMPLETE, working front-end project for this request: "${task}"${repoContext}\n\n` +
                   `Rules:\n` +
                   `- Use React 18 + TypeScript + Tailwind CSS (no other libraries). Do not import from lucide-react or other icon packs — use inline SVG or unicode symbols instead, since the preview sandbox does not include them.\n` +
                   `- Output EVERY file in its own fenced code block, prefaced by the exact file path as a comment on the first line, like:\n\`\`\`tsx\n// src/App.tsx\n<code>\`\`\`\n` +
@@ -370,6 +441,58 @@ export default function Agent() {
 
       <div className="flex-1 overflow-y-auto px-4 py-6 sm:px-6">
         <div className="mx-auto max-w-5xl">
+          {/* Repository context */}
+          <div className="vx-card mb-4 p-4">
+            <div className="flex flex-wrap items-center gap-2">
+              <FolderGit2 size={16} className="text-cyan-400" />
+              <input
+                value={repoInput}
+                onChange={(e) => setRepoInput(e.target.value)}
+                onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); void loadRepo(); } }}
+                disabled={repoBusy || busy}
+                placeholder="GitHub repo — owner/name, URL, or owner/name/branch"
+                className="vx-input flex-1 min-w-[220px] font-mono text-xs"
+              />
+              <button type="button" onClick={() => void loadRepo()} disabled={repoBusy || busy || !repoInput.trim()} className="vx-btn vx-btn-ghost px-3 py-1.5 text-xs">
+                {repoBusy ? 'Loading…' : 'Load tree'}
+              </button>
+            </div>
+            {repoError && <p className="mt-2 text-xs text-red-300">{repoError}</p>}
+            {repoFiles.length > 0 && (
+              <div className="mt-3">
+                <input
+                  value={repoFilter}
+                  onChange={(e) => setRepoFilter(e.target.value)}
+                  placeholder="Filter files…"
+                  className="vx-input mb-2 text-xs"
+                />
+                <div className="max-h-48 overflow-y-auto rounded-lg border border-slate-800 p-2">
+                  {repoFiles
+                    .filter((f) => !repoFilter || f.path.toLowerCase().includes(repoFilter.toLowerCase()))
+                    .map((f) => (
+                      <label key={f.path} className="flex items-center gap-2 rounded px-1.5 py-1 text-xs text-slate-300 hover:bg-slate-800/50">
+                        <input
+                          type="checkbox"
+                          checked={selected.has(f.path)}
+                          onChange={() => setSelected((s) => {
+                            const next = new Set(s);
+                            if (next.has(f.path)) next.delete(f.path); else next.add(f.path);
+                            return next;
+                          })}
+                        />
+                        <span className="truncate font-mono">{f.path}</span>
+                        <span className="ml-auto shrink-0 text-slate-600">{(f.size / 1024).toFixed(1)} KB</span>
+                      </label>
+                    ))}
+                </div>
+                <p className="mt-2 text-[11px] text-slate-500">
+                  {selected.size} of {repoFiles.length} files selected
+                  {selected.size > repoFiles.length * 0.6 && ' — large context: slower and less focused'}
+                </p>
+              </div>
+            )}
+          </div>
+
           {/* Prompt */}
           <div className="vx-card p-4">
             <textarea

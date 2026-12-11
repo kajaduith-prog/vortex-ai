@@ -9,7 +9,14 @@ function setQuotaHeaders(res: VercelResponse, state: QuotaState) {
   res.setHeader('X-Quota-Reset', state.resetAt);
 }
 
-type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string };
+type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string; images?: string[] };
+
+const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+
+/** Messages with images are routed to a vision-capable provider (Gemini). */
+function hasImages(messages: ChatMessage[]): boolean {
+  return messages.some((m) => Array.isArray(m.images) && m.images.length > 0);
+}
 
 const GROQ_ENDPOINT = 'https://api.groq.com/openai/v1/chat/completions';
 const GEMINI_ENDPOINT = 'https://generativelanguage.googleapis.com/v1beta/openai/chat/completions';
@@ -54,6 +61,7 @@ async function runChat(
     maxTokens: number;
     aggressive: boolean;
     bypassLimit: boolean;
+    stream?: boolean;
     profile: { message_count: number; messages_reset_at: string; daily_limit: number };
   },
 ) {
@@ -66,14 +74,33 @@ async function runChat(
       let payloadModel = opts.model;
       if (!modelFits(provider.name, payloadModel)) payloadModel = PROVIDER_DEFAULT_MODEL[provider.name] ?? payloadModel;
 
+      const baseMessages = mode === 'coding' || !systemPrompt
+        ? messages
+        : [{ role: 'system' as const, content: systemPrompt }, ...messages];
+      // Gemini's OpenAI-compat endpoint accepts multimodal content parts.
+      const withParts = baseMessages.map((m) => {
+        if (provider.name !== 'gemini' || !Array.isArray(m.images) || m.images.length === 0) return m;
+        return {
+          ...m,
+          content: [
+            { type: 'text' as const, text: m.content },
+            ...m.images.map((dataUrl) => {
+              const [meta, b64] = dataUrl.split(',');
+              const mime = meta.slice(5).split(';')[0] || 'image/jpeg';
+              return { type: 'image_url' as const, image_url: { url: `data:${mime};base64,${b64}` } };
+            }),
+          ],
+        };
+      });
       let payload = {
         model: payloadModel,
-        messages: mode === 'coding' || !systemPrompt
-          ? messages
-          : [{ role: 'system' as const, content: systemPrompt }, ...messages],
+        messages: withParts,
         temperature: aggressive ? 1.0 : 0.7,
         max_tokens: maxTokens,
       };
+
+      const wantsStream = opts.stream === true;
+      if (wantsStream) payload = { ...payload, stream: true };
 
       let aiRes: Response;
       try {
@@ -110,6 +137,27 @@ async function runChat(
       if (aiRes.ok) {
         let quota: QuotaState | null = null;
         if (!bypassLimit) quota = await consumeQuota(uid, profile);
+
+        if (wantsStream && aiRes.body) {
+          if (quota) setQuotaHeaders(res, quota);
+          res.setHeader('Cache-Control', 'no-store');
+          res.setHeader('Content-Type', 'text/event-stream');
+          res.setHeader('X-Accel-Buffering', 'no');
+          const reader = aiRes.body.getReader();
+          const decoder = new TextDecoder();
+          try {
+            for (;;) {
+              const { done, value } = await reader.read();
+              if (done) break;
+              res.write(decoder.decode(value, { stream: true }));
+            }
+          } finally {
+            reader.releaseLock?.();
+            res.end();
+          }
+          return;
+        }
+
         const data = await aiRes.json();
         if (quota) {
           setQuotaHeaders(res, quota);
@@ -133,6 +181,7 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
   const mode: 'chat' | 'coding' = body.mode === 'coding' ? 'coding' : 'chat';
   const maxTokens = typeof body.max_tokens === 'number' && body.max_tokens > 0 && body.max_tokens <= 16000
     ? body.max_tokens : 4096;
+  const wantsStream = body.stream === true;
 
   if (!messages.length || messages.length > 60) return json(res, 400, { error: 'Invalid message list' });
   for (const m of messages) {
@@ -141,6 +190,18 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
       return json(res, 400, { error: 'Invalid message content' });
     }
   }
+  let imageCount = 0;
+  for (const m of messages) {
+    if (m.images === undefined) continue;
+    if (!Array.isArray(m.images) || m.images.length > 4) return json(res, 400, { error: 'Invalid image list' });
+    for (const img of m.images) {
+      if (typeof img !== 'string' || !IMAGE_DATA_URL.test(img) || img.length > 2_000_000) {
+        return json(res, 400, { error: 'Invalid image payload' });
+      }
+      imageCount++;
+    }
+  }
+  if (imageCount > 4) return json(res, 400, { error: 'At most 4 images per message' });
 
   const profile = (await sql`SELECT role, message_count, messages_reset_at, daily_limit, own_groq_key FROM users WHERE id = ${uid}`)[0];
   if (!profile) return json(res, 404, { error: 'Profile not found — call /api/users/sync first' });
@@ -194,7 +255,7 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
         uid,
         providers: [{ name: 'coding', endpoint: codingUrl, keys: [codingKey] }],
         model: fit,
-        messages, mode, systemPrompt: null, maxTokens, aggressive, bypassLimit, profile,
+        messages, mode, systemPrompt: null, maxTokens, aggressive, bypassLimit, profile, stream: wantsStream,
       });
     } else if (body.require_coding_provider === true) {
       return json(res, 503, {
@@ -204,7 +265,9 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
     }
   }
 
-  const preferred = settings?.chat_provider === 'gemini' || settings?.chat_provider === 'openrouter'
+  const preferred = hasImages(messages)
+  ? 'gemini'
+  : settings?.chat_provider === 'gemini' || settings?.chat_provider === 'openrouter'
     ? settings.chat_provider : 'groq';
   const ordered = [
     providers.find((p) => p.name === preferred)!,
@@ -212,7 +275,7 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
   ];
 
   return await runChat(res, {
-    uid, providers: ordered, model, messages, mode, systemPrompt, maxTokens, aggressive, bypassLimit, profile,
+    uid, providers: ordered, model, messages, mode, systemPrompt, maxTokens, aggressive, bypassLimit, profile, stream: wantsStream,
   });
 }
 
@@ -672,11 +735,12 @@ async function imageEditHandler(req: VercelRequest, res: VercelResponse, uid: st
       }
 
       if (upstream.ok) {
-        const data = await upstream.json() as {
+        const data = (await upstream.json()) as {
           candidates?: Array<{ content?: { parts?: Array<{
             inlineData?: { mimeType?: string; data?: string };
             text?: string;
           }> } }>;
+        };
         const parts = data.candidates?.[0]?.content?.parts ?? [];
         const imgPart = parts.find((p) => p.inlineData?.data);
         if (imgPart?.inlineData?.data) {
@@ -708,7 +772,23 @@ async function imageEditHandler(req: VercelRequest, res: VercelResponse, uid: st
  * 12 functions max). Segments after /api/vx/ select the handler, e.g.
  * /api/vx/chats/xyz/messages → chatsMessagesHandler with query.id = xyz.
  */
+let lanesLogged = false;
+function logLaneHealth() {
+  if (lanesLogged) return;
+  lanesLogged = true;
+  console.log('[startup] lane health:', JSON.stringify({
+    groq: !!process.env.GROQ_API_KEY,
+    gemini: !!(process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY),
+    openrouter: !!process.env.OPENROUTER_API_KEY,
+    coding: !!(process.env.APIBOOK_API_KEY && process.env.APIBOOK_BASE_URL),
+    upstash: !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN),
+    coingecko: !!process.env.COINGECKO_API_KEY,
+    github_pat: !!process.env.GITHUB_PAT,
+  }));
+}
+
 export default async function handler(req: VercelRequest, res: VercelResponse) {
+  logLaneHealth();
   if (preflight(req, res)) return;
   const forwarded = req.query.route;
   const wildcard = req.query.path;
@@ -733,9 +813,87 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
     res.setHeader('Cache-Control', 'no-store');
     return json(res, 200, { quota: { used: state.used, limit: state.limit, remaining: state.remaining, resetAt: state.resetAt, unlimited: state.unlimited } });
   }
+  if (segs[0] === 'health') {
+    res.setHeader('Cache-Control', 'no-store');
+    return json(res, 200, {
+      lanes: {
+        groq: !!process.env.GROQ_API_KEY,
+        gemini: !!(process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY),
+        openrouter: !!process.env.OPENROUTER_API_KEY,
+        coding: !!(process.env.APIBOOK_API_KEY && process.env.APIBOOK_BASE_URL),
+        vision: !!(process.env.GOOGLE_GENERATIVE_AI_API_KEY || process.env.GEMINI_API_KEY),
+        upstash: !!(process.env.UPSTASH_REDIS_REST_URL && process.env.UPSTASH_REDIS_REST_TOKEN),
+        coingecko: !!process.env.COINGECKO_API_KEY,
+        github_pat: !!process.env.GITHUB_PAT,
+      },
+    });
+  }
   if (segs[0] === 'config') return configHandler(req, res);
   if (segs[0] === 'crypto') return cryptoHandler(req, res);
   if (segs[0] === 'settings') return settingsHandler(req, res);
+/** GitHub repo tree for the coding agent: owner/repo[/branch], code files only, cap 400. */
+async function repoTreeHandler(req: VercelRequest, res: VercelResponse, uid: string) {
+  void uid;
+  if (req.method !== 'POST') return json(res, 405, { error: 'Method not allowed' });
+  const body = (req.body ?? {}) as Record<string, unknown>;
+  const repoInput = typeof body.repo === 'string' ? body.repo.trim() : '';
+  if (!repoInput) return json(res, 400, { error: 'Provide a repo like owner/name or a GitHub URL.' });
+
+  let owner = '';
+  let repo = '';
+  let branch = '';
+  try {
+    const cleaned = repoInput.replace(/^https?:\/\/github\.com\//i, '').replace(/\.git$/, '');
+    const parts = cleaned.split('/').filter(Boolean);
+    if (parts.length < 2) throw new Error();
+    owner = parts[0];
+    repo = parts[1];
+    branch = parts.length > 2 ? parts.slice(2).join('/') : (typeof body.branch === 'string' ? body.branch.trim() : '');
+  } catch {
+    return json(res, 400, { error: 'Could not parse the repository. Use owner/name or a GitHub URL.' });
+  }
+  if (!/^[A-Za-z0-9._-]+$/.test(owner) || !/^[A-Za-z0-9._-]+$/.test(repo)) {
+    return json(res, 400, { error: 'Invalid repository name.' });
+  }
+
+  const pat = (typeof body.pat === 'string' && body.pat.trim()) || process.env.GITHUB_PAT?.trim() || '';
+  const headers: Record<string, string> = { Accept: 'application/vnd.github+json', 'User-Agent': 'VortexAI' };
+  if (pat) headers.Authorization = `Bearer ${pat}`;
+
+  const branchRes = await fetch(`https://api.github.com/repos/${owner}/${repo}`, { headers });
+  if (branchRes.status === 404) return json(res, 404, { error: 'Repository not found or private.' });
+  if (branchRes.status === 403 || branchRes.status === 429) {
+    const reset = branchRes.headers.get('x-ratelimit-reset');
+    const when = reset ? new Date(Number(reset) * 1000).toLocaleTimeString() : 'in about an hour';
+    return json(res, 429, { error: `GitHub rate limit hit. Try again ${when}.` });
+  }
+  if (!branchRes.ok) return json(res, 502, { error: 'GitHub request failed.' });
+  const info = (await branchRes.json()) as { default_branch?: string };
+  const ref = branch || info.default_branch || 'main';
+
+  const treeRes = await fetch(`https://api.github.com/repos/${owner}/${repo}/git/trees/${encodeURIComponent(ref)}?recursive=1`, { headers });
+  if (treeRes.status === 404) return json(res, 404, { error: `Branch "${ref}" not found.` });
+  if (treeRes.status === 403 || treeRes.status === 429) {
+    const reset = treeRes.headers.get('x-ratelimit-reset');
+    const when = reset ? new Date(Number(reset) * 1000).toLocaleTimeString() : 'in about an hour';
+    return json(res, 429, { error: `GitHub rate limit hit. Try again ${when}.` });
+  }
+  if (!treeRes.ok) return json(res, 502, { error: 'Could not load the file tree.' });
+
+  const tree = (await treeRes.json()) as { tree?: Array<{ path: string; type: string; size?: number }> };
+  const CODE_RE = /\.(ts|tsx|js|jsx|py|rb|go|rs|java|kt|swift|c|h|cpp|hpp|cs|php|sh|sql|css|scss|html|vue|svelte|json|ya?ml|toml|md)$/i;
+  const files = (tree.tree ?? [])
+    .filter((n) => n.type === 'blob' && CODE_RE.test(n.path) && !/node_modules|\.min\.|dist\//.test(n.path))
+    .slice(0, 400)
+    .map((n) => ({ path: n.path, size: n.size ?? 0 }));
+  return json(res, 200, { owner, repo, branch: ref, truncated: (tree.tree?.length ?? 0) > 400, files });
+}
+
+  if (segs[0] === 'repotree') {
+    const auth = await requireUser(req);
+    if (!auth) return json(res, 401, { error: 'Authentication required' });
+    return repoTreeHandler(req, res, auth.userId);
+  }
   if (segs[0] === 'deepsearch') {
     const auth = await requireUser(req);
     if (!auth) return json(res, 401, { error: 'Authentication required' });
@@ -767,3 +925,6 @@ export default async function handler(req: VercelRequest, res: VercelResponse) {
   }
   return json(res, 404, { error: 'Not found' });
 }
+
+
+<system-reminder>You have already read several files in this session. Do not re-read unchanged files; the prior Read result is still current. When you only need a slice of a file (a specific function, the imports, a config key, etc.), use Grep / Glob to locate it or Bash with head/tail/sed to pull just the relevant range instead of reading the whole file again.</system-reminder>
