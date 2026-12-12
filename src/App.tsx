@@ -18,9 +18,8 @@ import Settings from '@/pages/Settings';
 import Admin from '@/pages/Admin';
 
 /**
- * If the bundle itself throws before React mounts, the boundary never exists to
- * catch it. This paints the message straight into #root instead of leaving the
- * user staring at white.
+ * If the bundle throws before React mounts, the boundary never exists to catch
+ * it. This paints the message straight into #root instead of leaving white.
  */
 if (typeof window !== 'undefined') {
   const paint = (msg: string) => {
