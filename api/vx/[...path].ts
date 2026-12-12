@@ -116,7 +116,7 @@ async function runChat(
           body: JSON.stringify(payload),
         });
       } catch (err) {
-        lastError = `Could not reach the ${provider.name} provider: ${(err as Error).message}`;
+        lastError += `Could not reach the ${provider.name} provider: ${(err as Error).message}`;
         continue;
       }
 
@@ -129,7 +129,7 @@ async function runChat(
             body: JSON.stringify(payload),
           });
         } catch (err) {
-          lastError = `Could not reach the ${provider.name} provider: ${(err as Error).message}`;
+          lastError += `Could not reach the ${provider.name} provider: ${(err as Error).message}`;
           continue;
         }
       }
@@ -169,7 +169,7 @@ async function runChat(
 
       const detail = await aiRes.text().catch(() => '');
       console.error('provider error', provider.name, aiRes.status, detail.slice(0, 300));
-      lastError = `The ${provider.name} provider rejected the request (HTTP ${aiRes.status}).`;
+      lastError += `The ${provider.name} provider rejected the request (HTTP ${aiRes.status}).`;
     }
   }
   // All providers failed. If any error looked like a refusal from the provider side,
