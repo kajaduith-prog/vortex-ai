@@ -11,7 +11,7 @@ function setQuotaHeaders(res: VercelResponse, state: QuotaState) {
 
 type ChatMessage = { role: 'system' | 'user' | 'assistant'; content: string; images?: string[] };
 
-const IMAGE_DATA_URL = /^data:image\/(png|jpeg|webp|gif);base64,[A-Za-z0-9+/=]+$/;
+const IMAGE_DATA_URL = /^data:image\/(png|jpe?g|webp|gif);base64,[A-Za-z0-9+/=]+$/;
 
 /** Messages with images are routed to a vision-capable provider (Gemini). */
 function hasImages(messages: ChatMessage[]): boolean {
@@ -718,7 +718,7 @@ async function chatMessagesHandler(req: VercelRequest, res: VercelResponse, uid:
   return json(res, 405, { error: 'Method not allowed' });
 }
 
-const IMAGE_MIME_RE = /^data:(image\/(?:png|jpeg|jpg|webp));base64,([A-Za-z0-9+/=]+)$/;
+const IMAGE_MIME_RE = /^data:(image\/(?:png|jpe?g|webp|gif));base64,([A-Za-z0-9+/=]+)$/;
 const MAX_IMAGE_BASE64 = 4_500_000;
 
 /** Gemini-based image editing: upload + instruction in, edited image out. */
