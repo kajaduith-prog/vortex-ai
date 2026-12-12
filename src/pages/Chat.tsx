@@ -1,4 +1,4 @@
-import { memo, useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { memo, startTransition, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X, Menu } from 'lucide-react';
 import { compressImage, MAX_IMAGES, validateImage, type AttachedImage } from '@/lib/chat-images';
 import { api } from '@/lib/api';
@@ -9,7 +9,7 @@ import { useQuota } from '@/context/QuotaContext';
 import { CodeBlock, CodeMessageBar, parseFences } from '@/components/CodeBlock';
 import { FLAGS } from '@/lib/flags';
 
-type Msg = { role: 'user' | 'assistant'; content: string; images?: Array<{ name: string; dataUrl: string }>; lane?: string; refused?: boolean };
+type Msg = { role: 'user' | 'assistant'; content: string; images?: Array<{ name: string; dataUrl: string }>; lane?: string };
 type ChatRow = { id: string; title: string; created_at: string };
 
 const SUGGESTIONS = [
@@ -62,51 +62,10 @@ const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: str
             <div className="mt-2"><CodeMessageBar snippets={snippets} /></div>
           </>
         )}
-        {m.refused ? (
-          <span className="mt-1.5 block text-[11px] text-amber-300/80">
-            Every provider refused this one — send it again to retry.
-          </span>
-        ) : null}
         {m.lane && m.content ? (
           <span className="mt-1.5 block text-[10px] uppercase tracking-wide text-slate-500">via {m.lane}</span>
         ) : null}
       </div>
-    </div>
-  );
-});
-
-/**
- * One conversation row. Memoised so a streaming answer does not re-render the
- * whole list on every token — that was half the drawer lag.
- */
-const ConvRow = memo(function ConvRow({
-  chat, active, onOpen, onDelete, alwaysShowDelete,
-}: {
-  chat: ChatRow;
-  active: boolean;
-  onOpen: (id: string) => void;
-  onDelete: (id: string) => void;
-  alwaysShowDelete: boolean;
-}) {
-  return (
-    <div className={`group flex items-center rounded-lg ${active ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'}`}>
-      <button
-        onClick={() => onOpen(chat.id)}
-        title={chat.title}
-        className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
-      >
-        <MessageSquare size={13} className="mr-2 inline text-slate-500" />
-        {chat.title}
-      </button>
-      <button
-        onClick={() => onDelete(chat.id)}
-        aria-label="Delete conversation"
-        className={`p-2 text-slate-600 transition-opacity hover:text-red-400 ${
-          alwaysShowDelete ? 'opacity-100' : 'opacity-0 group-hover:opacity-100'
-        }`}
-      >
-        <Trash2 size={13} />
-      </button>
     </div>
   );
 });
@@ -195,7 +154,7 @@ export default function Chat() {
     };
   }, [getToken, conversationId]);
 
-  const openChat = useCallback(async (id: string) => {
+  async function openChat(id: string) {
     if (busy) return;
     try {
       const token = await getToken();
@@ -216,7 +175,7 @@ export default function Chat() {
     } catch {
       setError('Could not load that conversation.');
     }
-  }, [busy, getToken]);
+  }
 
   function newChat() {
     abortRef.current?.abort();
@@ -225,22 +184,13 @@ export default function Chat() {
     setError(null);
   }
 
-  const openFromDrawer = useCallback((id: string) => {
-    void openChat(id);
-    setDrawer(false);
-  }, [openChat]);
+  function openDrawer() {
+    startTransition(() => setDrawer(true));
+  }
 
-  const removeChat = useCallback(async (id: string) => {
-    try {
-      const token = await getToken();
-      if (!token) return;
-      await api(`/api/vx/chats/${id}`, { method: 'DELETE', token });
-      setChats((list) => list.filter((c) => c.id !== id));
-      if (conversationId === id) newChat();
-    } catch {
-      setError('Could not delete that conversation.');
-    }
-  }, [getToken, conversationId]);
+  function closeDrawer() {
+    startTransition(() => setDrawer(false));
+  }
 
   async function attachFiles(files: FileList | File[] | null) {
     if (!files || !files.length) return;
@@ -261,12 +211,24 @@ export default function Chat() {
     }
   }
 
+  async function removeChat(id: string) {
+    try {
+      const token = await getToken();
+      if (!token) return;
+      await api(`/api/vx/chats/${id}`, { method: 'DELETE', token });
+      setChats((list) => list.filter((c) => c.id !== id));
+      if (conversationId === id) newChat();
+    } catch {
+      setError('Could not delete that conversation.');
+    }
+  }
+
   /** Replace the trailing assistant bubble with final text. */
-  function settle(text: string, lane?: string, refused?: boolean) {
+  function settle(text: string, lane?: string) {
     setMessages((m) => {
       const next = [...m];
       const last = next[next.length - 1];
-      if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: text, lane, refused };
+      if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: text, lane };
       return next;
     });
   }
@@ -335,7 +297,8 @@ export default function Chat() {
             content: m.content,
             ...(i === arr.length - 1 && m.images?.length ? { images: m.images.map((im) => im.dataUrl) } : {}),
           })),
-          // No model pinned on purpose: the server walks its own ladder per lane.
+          // No model pinned on purpose: the server picks the right one per lane
+          // (vision lanes get a vision model, Groq gets a text model).
         }),
         signal: controller.signal,
       });
@@ -347,7 +310,6 @@ export default function Chat() {
         throw err;
       }
       lane = streamRes.headers.get('x-vortex-lane') ?? undefined;
-      const refused = streamRes.headers.get('x-vortex-refused') === '1';
       if (streamRes.headers.get('x-quota-remaining')) {
         quota.applyServer({
           used: Number(streamRes.headers.get('x-quota-limit') ?? quota.limit) - Number(streamRes.headers.get('x-quota-remaining') ?? 0),
@@ -404,9 +366,7 @@ export default function Chat() {
         throw new Error('The AI returned an empty response. Try again.');
       }
 
-      settle(reply, lane, refused);
-      // A refusal is not worth one of the user's 200 messages.
-      if (refused) quota.rollback();
+      settle(reply, lane);
       await api(`/api/vx/chats/${chatId}/messages`, {
         method: 'POST',
         token,
@@ -456,17 +416,14 @@ export default function Chat() {
   return (
     <div className="flex h-[calc(100vh-3.5rem)] md:h-screen">
       {/* Mobile drawer: always mounted, animated with transform so opening never
-          waits on a React mount of the whole conversation list. The state flip is
-          deliberately NOT wrapped in startTransition — a transition is low
-          priority and gets queued behind the streaming token updates, which is
-          exactly why the menu used to take a second to respond. */}
+          waits on a React mount of the whole conversation list. */}
       <div
         className={`fixed inset-0 z-50 md:hidden ${drawer ? '' : 'pointer-events-none'}`}
         aria-hidden={!drawer}
       >
         <div
           className={`absolute inset-0 bg-black/60 transition-opacity duration-200 ${drawer ? 'opacity-100' : 'opacity-0'}`}
-          onClick={() => setDrawer(false)}
+          onClick={closeDrawer}
         />
         <aside
           className={`absolute left-0 top-0 flex h-full w-72 flex-col border-r border-slate-800/80 bg-[#0b1120] transition-transform duration-200 ease-out will-change-transform ${
@@ -475,26 +432,38 @@ export default function Chat() {
         >
           <div className="flex items-center justify-between px-4 pt-4">
             <span className="text-sm font-medium text-slate-200">Conversations</span>
-            <button onClick={() => setDrawer(false)} className="grid h-11 w-11 place-items-center rounded text-slate-400 hover:text-slate-200" aria-label="Close">
+            <button onClick={closeDrawer} className="grid h-11 w-11 place-items-center rounded text-slate-400 hover:text-slate-200" aria-label="Close">
               <X size={18} />
             </button>
           </div>
           <button
-            onClick={() => { newChat(); setDrawer(false); }}
+            onClick={() => { newChat(); closeDrawer(); }}
             className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
           >
             <Plus size={14} /> New chat
           </button>
           <div className="mt-3 flex-1 space-y-1 overflow-y-auto overscroll-contain px-2 pb-3">
             {chats.map((c) => (
-              <ConvRow
+              <div
                 key={c.id}
-                chat={c}
-                active={conversationId === c.id}
-                onOpen={openFromDrawer}
-                onDelete={removeChat}
-                alwaysShowDelete
-              />
+                className={`group flex items-center rounded-lg ${conversationId === c.id ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'}`}
+              >
+                <button
+                  onClick={() => { void openChat(c.id); closeDrawer(); }}
+                  title={c.title}
+                  className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
+                >
+                  <MessageSquare size={13} className="mr-2 inline text-slate-500" />
+                  {c.title}
+                </button>
+                <button
+                  onClick={() => removeChat(c.id)}
+                  aria-label="Delete conversation"
+                  className="p-2 text-slate-600 opacity-100 transition-opacity hover:text-red-400"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
             ))}
             {chats.length === 0 && (
               <p className="px-3 py-2 text-xs text-slate-600">Your conversations will appear here.</p>
@@ -505,21 +474,35 @@ export default function Chat() {
 
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/60 bg-[#0b1120]/40 md:flex">
         <button
-          onClick={newChat}
+          onClick={() => { newChat(); closeDrawer(); }}
           className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
         >
           <Plus size={14} /> New chat
         </button>
         <div className="mt-3 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
           {chats.map((c) => (
-            <ConvRow
+            <div
               key={c.id}
-              chat={c}
-              active={conversationId === c.id}
-              onOpen={(id) => { void openChat(id); }}
-              onDelete={removeChat}
-              alwaysShowDelete={false}
-            />
+              className={`group flex items-center rounded-lg ${
+                conversationId === c.id ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'
+              }`}
+            >
+              <button
+                onClick={() => { void openChat(c.id); }}
+                title={c.title}
+                className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
+              >
+                <MessageSquare size={13} className="mr-2 inline text-slate-500" />
+                {c.title}
+              </button>
+              <button
+                onClick={() => removeChat(c.id)}
+                aria-label="Delete conversation"
+                className="p-2 text-slate-600 opacity-0 transition-opacity hover:text-red-400 group-hover:opacity-100"
+              >
+                <Trash2 size={13} />
+              </button>
+            </div>
           ))}
           {chats.length === 0 && (
             <p className="px-3 py-2 text-xs text-slate-600">Your conversations will appear here.</p>
@@ -530,7 +513,7 @@ export default function Chat() {
       <header className="flex items-center justify-between gap-2 border-b border-slate-800/60 px-4 py-3 sm:px-5 sm:py-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <button
-            onPointerDown={() => setDrawer(true)}
+            onPointerDown={openDrawer}
             className="-ml-1.5 grid h-11 w-11 place-items-center rounded text-slate-300 transition-colors hover:text-cyan-300 active:bg-slate-800 md:hidden"
             style={{ touchAction: 'manipulation' }}
             aria-label="Show conversations"
@@ -632,9 +615,7 @@ export default function Chat() {
             ))}
           </div>
         )}
-        {/* pr-14 on mobile keeps the send button clear of the app-level theme
-            toggle that floats at the bottom-right corner. */}
-        <div className="mx-auto flex max-w-3xl items-end gap-2 pr-14 md:pr-0">
+        <div className="mx-auto flex max-w-3xl items-end gap-2">
           <input
             ref={fileInput}
             type="file"
@@ -696,4 +677,4 @@ export default function Chat() {
       </div>
     </div>
   );
-}s
+}
