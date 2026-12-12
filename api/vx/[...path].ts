@@ -299,12 +299,11 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
 
   // RAW/uncensored lane: OpenRouter serves uncensored community models, so prefer it for
   // aggressive mode; Gemini stays first for image inputs; admins may pin chat_provider.
-  const preferred = hasImages(messages)
+const preferred = hasImages(messages)
     ? 'gemini'
-    : settings?.chat_provider === 'gemini' || settings?.chat_provider === 'openrouter'
+    : settings?.chat_provider === 'gemini' || settings?.chat_provider === 'groq'
       ? settings.chat_provider
-      : 'openrouter';
-        : 'groq';
+      : 'groq';
   const ordered = [
     providers.find((p) => p.name === preferred)!,
     ...providers.filter((p) => p.name !== preferred),
