@@ -188,7 +188,7 @@ export default function Chat() {
   async function send(e?: FormEvent, text?: string) {
     e?.preventDefault();
     const content = (text ?? input).trim();
-    if (!content || busy) return;
+    if ((!content && attached.length === 0) || busy) return;
     abortRef.current?.abort();
     setInput('');
     setError(null);
