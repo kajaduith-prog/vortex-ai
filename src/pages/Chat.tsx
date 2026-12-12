@@ -1,4 +1,4 @@
-import { memo, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
+import { memo, startTransition, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
 import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X, Menu } from 'lucide-react';
 import { compressImage, MAX_IMAGES, validateImage, type AttachedImage } from '@/lib/chat-images';
 import { api } from '@/lib/api';
@@ -35,7 +35,7 @@ const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: str
           <div className={`mb-2 flex flex-wrap gap-2 ${m.role === 'user' ? 'justify-end' : ''}`}>
             {m.images.map((im, ii) => (
               <button key={ii} onClick={() => onImage(im.dataUrl)} className="overflow-hidden rounded-lg border border-white/20">
-                <img src={im.dataUrl} alt={im.name} className="h-20 w-20 object-cover" />
+                <img src={im.dataUrl} alt={im.name} loading="lazy" decoding="async" className="h-20 w-20 object-cover" />
               </button>
             ))}
           </div>
@@ -59,7 +59,7 @@ const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: str
 });
 
 export default function Chat() {
-  const { profile, refreshProfile, getToken } = useAuth();
+  const { refreshProfile, getToken } = useAuth();
   const quota = useQuota();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -81,6 +81,14 @@ export default function Chat() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // Lock body scroll while the mobile drawer is open.
+  useEffect(() => {
+    if (!drawer) return;
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => { document.body.style.overflow = prev; };
+  }, [drawer]);
 
   // Warm connections + a 1-token prewarm call so the first real message is faster.
   useEffect(() => {
@@ -152,6 +160,14 @@ export default function Chat() {
     setMessages([]);
     setConversationId(null);
     setError(null);
+  }
+
+  function openDrawer() {
+    startTransition(() => setDrawer(true));
+  }
+
+  function closeDrawer() {
+    startTransition(() => setDrawer(false));
   }
 
   async function attachFiles(files: FileList | File[] | null) {
@@ -230,12 +246,14 @@ export default function Chat() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           stream: true,
-          messages: nextMessages.slice(-20).map((m) => ({
+          // Only the newest turn carries image payloads — resending old ones
+          // bloats the request and pushes providers over their body limits.
+          messages: nextMessages.slice(-20).map((m, i, arr) => ({
             role: m.role,
             content: m.content,
-            ...(m.images?.length ? { images: m.images.map((im) => im.dataUrl) } : {}),
+            ...(i === arr.length - 1 && m.images?.length ? { images: m.images.map((im) => im.dataUrl) } : {}),
           })),
-          model: 'llama-3.1-8b-instant',
+          model: 'llama-3.3-70b-versatile',
         }),
         signal: controller.signal,
       });
@@ -330,55 +348,66 @@ export default function Chat() {
 
   return (
     <div className="flex h-[calc(100vh-3.5rem)] md:h-screen">
-      {drawer && (
-        <div className="fixed inset-0 z-50 md:hidden">
-          <div className="absolute inset-0 bg-black/60" onClick={() => setDrawer(false)} />
-          <aside className="absolute left-0 top-0 flex h-full w-72 flex-col border-r border-slate-800/80 bg-[#0b1120]">
-            <div className="flex items-center justify-between px-4 pt-4">
-              <span className="text-sm font-medium text-slate-200">Conversations</span>
-              <button onClick={() => setDrawer(false)} className="rounded p-1 text-slate-400 hover:text-slate-200" aria-label="Close">
-                <X size={18} />
-              </button>
-            </div>
-            <button
-              onClick={() => { newChat(); setDrawer(false); }}
-              className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
-            >
-              <Plus size={14} /> New chat
+      {/* Mobile drawer: always mounted, animated with transform so opening never
+          waits on a React mount of the whole conversation list. */}
+      <div
+        className={`fixed inset-0 z-50 md:hidden ${drawer ? '' : 'pointer-events-none'}`}
+        aria-hidden={!drawer}
+      >
+        <div
+          className={`absolute inset-0 bg-black/60 transition-opacity duration-200 ${drawer ? 'opacity-100' : 'opacity-0'}`}
+          onClick={closeDrawer}
+        />
+        <aside
+          className={`absolute left-0 top-0 flex h-full w-72 flex-col border-r border-slate-800/80 bg-[#0b1120] transition-transform duration-200 ease-out will-change-transform ${
+            drawer ? 'translate-x-0' : '-translate-x-full'
+          }`}
+        >
+          <div className="flex items-center justify-between px-4 pt-4">
+            <span className="text-sm font-medium text-slate-200">Conversations</span>
+            <button onClick={closeDrawer} className="grid h-11 w-11 place-items-center rounded text-slate-400 hover:text-slate-200" aria-label="Close">
+              <X size={18} />
             </button>
-            <div className="mt-3 flex-1 space-y-1 overflow-y-auto px-2 pb-3">
-              {chats.map((c) => (
-                <div
-                  key={c.id}
-                  className={`group flex items-center rounded-lg ${conversationId === c.id ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'}`}
+          </div>
+          <button
+            onClick={() => { newChat(); closeDrawer(); }}
+            className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
+          >
+            <Plus size={14} /> New chat
+          </button>
+          <div className="mt-3 flex-1 space-y-1 overflow-y-auto overscroll-contain px-2 pb-3">
+            {chats.map((c) => (
+              <div
+                key={c.id}
+                className={`group flex items-center rounded-lg ${conversationId === c.id ? 'bg-cyan-500/10' : 'hover:bg-slate-800/50'}`}
+              >
+                <button
+                  onClick={() => { void openChat(c.id); closeDrawer(); }}
+                  title={c.title}
+                  className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
                 >
-                  <button
-                    onClick={() => { void openChat(c.id); setDrawer(false); }}
-                    title={c.title}
-                    className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
-                  >
-                    <MessageSquare size={13} className="mr-2 inline text-slate-500" />
-                    {c.title}
-                  </button>
-                  <button
-                    onClick={() => removeChat(c.id)}
-                    aria-label="Delete conversation"
-                    className="p-2 text-slate-600 opacity-100 transition-opacity hover:text-red-400 md:opacity-0 md:group-hover:opacity-100"
-                  >
-                    <Trash2 size={13} />
-                  </button>
-                </div>
-              ))}
-              {chats.length === 0 && (
-                <p className="px-3 py-2 text-xs text-slate-600">Your conversations will appear here.</p>
-              )}
-            </div>
-          </aside>
-        </div>
-      )}
+                  <MessageSquare size={13} className="mr-2 inline text-slate-500" />
+                  {c.title}
+                </button>
+                <button
+                  onClick={() => removeChat(c.id)}
+                  aria-label="Delete conversation"
+                  className="p-2 text-slate-600 opacity-100 transition-opacity hover:text-red-400"
+                >
+                  <Trash2 size={13} />
+                </button>
+              </div>
+            ))}
+            {chats.length === 0 && (
+              <p className="px-3 py-2 text-xs text-slate-600">Your conversations will appear here.</p>
+            )}
+          </div>
+        </aside>
+      </div>
+
       <aside className="hidden w-64 shrink-0 flex-col border-r border-slate-800/60 bg-[#0b1120]/40 md:flex">
         <button
-          onClick={() => { newChat(); setDrawer(false); }}
+          onClick={() => { newChat(); closeDrawer(); }}
           className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
         >
           <Plus size={14} /> New chat
@@ -392,7 +421,7 @@ export default function Chat() {
               }`}
             >
               <button
-                onClick={() => { void openChat(c.id); setDrawer(false); }}
+                onClick={() => { void openChat(c.id); }}
                 title={c.title}
                 className="flex-1 truncate px-3 py-2 text-left text-sm text-slate-300 hover:text-cyan-200"
               >
@@ -417,15 +446,17 @@ export default function Chat() {
       <header className="flex items-center justify-between gap-2 border-b border-slate-800/60 px-4 py-3 sm:px-5 sm:py-3.5">
         <div className="flex min-w-0 items-center gap-2">
           <button
-            onClick={() => setDrawer(true)}
-            className="-ml-1.5 rounded p-2 text-slate-300 transition-colors hover:text-cyan-300 active:bg-slate-800 md:hidden"
+            onPointerDown={openDrawer}
+            className="-ml-1.5 grid h-11 w-11 place-items-center rounded text-slate-300 transition-colors hover:text-cyan-300 active:bg-slate-800 md:hidden"
+            style={{ touchAction: 'manipulation' }}
             aria-label="Show conversations"
+            aria-expanded={drawer}
           >
             <Menu size={20} />
           </button>
           <div className="min-w-0">
             <h1 className="truncate font-semibold">Vortex Chat</h1>
-            <p className="hidden text-xs text-slate-500 sm:block">Powered by Groq · Llama 3.3 70B</p>
+            <p className="hidden text-xs text-slate-500 sm:block">Multi-provider · Uncensored</p>
           </div>
         </div>
         <div className="flex shrink-0 items-center gap-2">
@@ -508,7 +539,8 @@ export default function Chat() {
           e.preventDefault();
           void attachFiles(items.map((it) => it.getAsFile()).filter((f): f is File => !!f));
         }}
-        className={`border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md ${dragOver ? 'ring-2 ring-inset ring-cyan-500/60' : ''}`} style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
+        className={`border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md ${dragOver ? 'ring-2 ring-inset ring-cyan-500/60' : ''}`}
+        style={{ paddingBottom: 'max(3.75rem, calc(env(safe-area-inset-bottom) + 3rem))' }}
       >
         {attached.length > 0 && (
           <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2">
@@ -541,6 +573,7 @@ export default function Chat() {
             onClick={() => fileInput.current?.click()}
             disabled={busy || limitReached || attached.length >= MAX_IMAGES}
             className="vx-btn vx-btn-ghost h-[42px] px-3 disabled:opacity-40"
+            style={{ touchAction: 'manipulation' }}
             aria-label="Attach images"
           >
             <Paperclip size={16} />
@@ -567,6 +600,7 @@ export default function Chat() {
             type="submit"
             disabled={busy || limitReached || (!input.trim() && attached.length === 0)}
             className="vx-btn vx-btn-primary h-[42px] px-4"
+            style={{ touchAction: 'manipulation' }}
             aria-label="Send"
           >
             <SendHorizonal size={18} />
