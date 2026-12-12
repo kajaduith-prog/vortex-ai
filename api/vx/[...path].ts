@@ -303,8 +303,7 @@ async function chatHandler(req: VercelRequest, res: VercelResponse, uid: string)
     ? 'gemini'
     : settings?.chat_provider === 'gemini' || settings?.chat_provider === 'openrouter'
       ? settings.chat_provider
-      : aggressive
-        ? 'openrouter'
+      : 'openrouter';
         : 'groq';
   const ordered = [
     providers.find((p) => p.name === preferred)!,
