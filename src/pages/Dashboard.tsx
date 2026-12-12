@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { UserButton } from '@clerk/react';
 import {
   MessageSquare, Code2, Waves, ImageIcon, Video, LineChart, Search,
   Shield, Settings, LogOut, Menu, X, Zap,
@@ -95,6 +96,13 @@ export default function Dashboard() {
         >
           <Settings size={17} /> Settings
         </NavLink>
+        <div className="flex items-center justify-between rounded-lg border border-slate-800/70 bg-slate-900/40 px-2 py-1.5">
+          <span className="pl-1 text-xs text-slate-500">Theme</span>
+          <div className="flex items-center gap-1.5">
+            <ThemeToggle />
+            <UserButton />
+          </div>
+        </div>
         <button
           onClick={async () => {
             await signOut();
@@ -123,7 +131,6 @@ export default function Dashboard() {
         <div className="flex items-center gap-1.5">
           <Zap size={14} className="text-cyan-400" />
           <QuotaBadge variant="header" />
-          <ThemeToggle />
         </div>
       </div>
 
