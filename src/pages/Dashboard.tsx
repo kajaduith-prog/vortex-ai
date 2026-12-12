@@ -6,6 +6,7 @@ import {
 } from 'lucide-react';
 import { VortexBackground, VortexLogo, PulseDot } from '@/components/VortexFX';
 import { useAuth } from '@/context/AuthContext';
+import { ThemeToggle } from '@/context/ThemeContext';
 import { QuotaBadge } from '@/components/QuotaBadge';
 import { api } from '@/lib/api';
 import type { AppSettings } from '@/lib/api-types';
@@ -122,6 +123,7 @@ export default function Dashboard() {
         <div className="flex items-center gap-1.5">
           <Zap size={14} className="text-cyan-400" />
           <QuotaBadge variant="header" />
+          <ThemeToggle />
         </div>
       </div>
 

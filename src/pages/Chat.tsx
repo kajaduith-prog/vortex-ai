@@ -130,11 +130,17 @@ export default function Chat() {
     try {
       const token = await getToken();
       if (!token) return;
-      const data = await api<{ messages: Array<{ role: 'user' | 'assistant'; content: string }> }>(
+      const data = await api<{ messages: Array<{ role: 'user' | 'assistant'; content: string; images?: string[] | null }> }>(
         `/api/vx/chats/${id}/messages`,
         { method: 'GET', token },
       );
-      setMessages((data.messages ?? []).map((m) => ({ role: m.role, content: m.content })));
+      setMessages((data.messages ?? []).map((m) => ({
+        role: m.role,
+        content: m.content,
+        ...(Array.isArray(m.images) && m.images.length
+          ? { images: m.images.map((d, ii) => ({ name: `image-${ii + 1}`, dataUrl: d })) }
+          : {}),
+      })));
       setConversationId(id);
       setError(null);
     } catch {
@@ -212,7 +218,7 @@ export default function Chat() {
       await api(`/api/vx/chats/${chatId}/messages`, {
         method: 'POST',
         token,
-        body: JSON.stringify({ role: 'user', content }),
+        body: JSON.stringify({ role: 'user', content, images: images.map((im) => im.dataUrl) }),
       });
 
       const controller = new AbortController();

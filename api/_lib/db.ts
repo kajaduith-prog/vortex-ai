@@ -103,6 +103,7 @@ export function ensureSchema(): Promise<void> {
         result jsonb NOT NULL DEFAULT '{}'::jsonb,
         created_at timestamptz NOT NULL DEFAULT now()
       )`;
+      await q`ALTER TABLE messages ADD COLUMN IF NOT EXISTS images jsonb`;
       await q`CREATE INDEX IF NOT EXISTS idx_messages_chat ON messages (chat_id, created_at)`;
       await q`CREATE INDEX IF NOT EXISTS idx_chats_user ON chats (user_id, created_at DESC)`;
       await q`CREATE INDEX IF NOT EXISTS idx_projects_user ON projects (user_id, created_at DESC)`;

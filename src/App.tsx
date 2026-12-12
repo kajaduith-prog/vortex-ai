@@ -59,6 +59,14 @@ function RequireAuth({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
+function AdminOnly({ children }: { children: React.ReactNode }) {
+  const { profile } = useAuth();
+  const isAdmin = profile?.role === 'admin' &&
+    profile?.email?.toLowerCase() === 'pazrochristopher@gmail.com';
+  if (!isAdmin) return <Navigate to="/dashboard/chat" replace />;
+  return <>{children}</>;
+}
+
 function SignedInUserButton() {
   const { isLoaded, isSignedIn } = useClerkAuth();
   if (!isLoaded || !isSignedIn) return null;
@@ -95,11 +103,12 @@ export default function App() {
             <Route path="crypto" element={<Crypto />} />
             <Route path="search" element={<DeepSearch />} />
             <Route path="settings" element={<Settings />} />
-            <Route path="admin" element={<Admin />} />
+            <Route path="admin" element={<AdminOnly><Admin /></AdminOnly>} />
           </Route>
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
-        <div className="fixed bottom-4 right-4 z-40 flex items-center gap-2">
+        {/* Theme + account: inline on mobile (no overlap with the composer), floating on desktop */}
+        <div className="fixed bottom-4 right-4 z-40 hidden items-center gap-2 md:flex">
           <ThemeToggle />
           <SignedInUserButton />
         </div>

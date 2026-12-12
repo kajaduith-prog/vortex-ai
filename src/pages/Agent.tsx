@@ -83,10 +83,8 @@ function buildPreviewDoc(files: GeneratedFile[]): string {
   }
   const sources = JSON.stringify(modules);
 
-  return `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>${
-    css ? `<style>${css}</style>` : ''
-  }<script src="https://unpkg.com/react@18/umd/react.development.js" crossorigin></script>
-<script src="https://unpkg.com/react-dom@18/umd/react-dom.development.js" crossorigin></script>
+  return `<!doctype html><html><head><meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>${css ? `<style>${css}</style>` : ''}<script src="https://unpkg.com/react@18/umd/react.production.min.js" crossorigin></script>
+<script src="https://unpkg.com/react-dom@18/umd/react-dom.production.min.js" crossorigin></script>
 <script src="https://unpkg.com/@babel/standalone/babel.min.js"></script>
 <script src="https://cdn.tailwindcss.com"></script>
 <style>body{margin:0;font-family:ui-sans-serif,system-ui,sans-serif;}</style>
@@ -128,18 +126,25 @@ function require(spec) {
   return mod.exports;
 }
 window.addEventListener('error', function (e) { __showError(e.message); });
-try {
-  var appKey = Object.keys(__sources).find(function (k) { return /(^|\/)App\.(tsx|jsx)$/.test(k); });
-  if (!appKey) {
-    __showError('No src/App.tsx found. Open the Code tab to inspect the generated files.');
-  } else {
+function __boot() {
+  try {
+    if (typeof React === 'undefined' || typeof ReactDOM === 'undefined' || typeof Babel === 'undefined') {
+      setTimeout(__boot, 120);
+      return;
+    }
+    var appKey = Object.keys(__sources).find(function (k) { return /(^|\/)App\.(tsx|jsx)$/.test(k); });
+    if (!appKey) {
+      __showError('No src/App.tsx found. Open the Code tab to inspect the generated files.');
+      return;
+    }
     var App = require(appKey).default;
     if (typeof App !== 'function') throw new Error('App.tsx has no default export component.');
     ReactDOM.createRoot(document.getElementById('root')).render(React.createElement(App));
+  } catch (e) {
+    __showError(e && e.message ? e.message : String(e));
   }
-} catch (e) {
-  __showError(e && e.message ? e.message : String(e));
 }
+__boot();
 </script></body></html>`;
 }
 
