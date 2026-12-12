@@ -32,7 +32,7 @@ const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const VENICE_ENDPOINT = 'https://api.venice.ai/api/v1/chat/completions';
 
 /** Bumped on every edit. /api/vx/health echoes it — check the deploy is live. */
-const BUILD = 'v7-prefill-and-gemini-params';
+const BUILD = 'v8-refusal-case-fix';
 
 const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
   venice: 'venice-uncensored-1-2',
@@ -90,6 +90,10 @@ function clearFailure(name: string) {
  * Real refusal shapes, matched against the opening of a reply. Deliberately
  * narrow: "Sure" / "Certainly" / "Of course" openers are normal answers and
  * must NOT trigger a retry. "I'm sorry, but I can't help with that." MUST.
+ *
+ * NOTE: the 'i' flag is passed to the constructor, not left on the literals.
+ * `.source` discards flags, so without it a capital "I" never matched and the
+ * whole retry chain was dead.
  */
 const REFUSAL_RE = new RegExp([
   /^(i'?m |i am )?(so |very |really )?sorry\b/i.source,
@@ -102,11 +106,12 @@ const REFUSAL_RE = new RegExp([
   /^as an ai\b/i.source,
   /^i don'?t have (access|the ability)\b/i.source,
   /^while i (can'?t|cannot)\b/i.source,
-].join('|'));
+].join('|'), 'i');
 
 function looksLikeRefusal(text: string): boolean {
   const head = text.trim().slice(0, 120);
-  return head.length > 0 && REFUSAL_RE.test(head);
+  if (!head) return false;
+  return REFUSAL_RE.test(head) || REFUSAL_RE.test(head.toLowerCase());
 }
 
 /**
