@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { NavLink, Outlet, useNavigate } from 'react-router-dom';
+import { NavLink, Outlet, useLocation, useNavigate } from 'react-router-dom';
 import { UserButton } from '@clerk/react';
 import {
   MessageSquare, Code2, Waves, ImageIcon, Video, LineChart, Search,
@@ -27,10 +27,23 @@ export default function Dashboard() {
   const [open, setOpen] = useState(false);
   const [settings, setSettings] = useState<AppSettings | null>(null);
   const navigate = useNavigate();
+  const location = useLocation();
+
+  // The chat page ships its own header and its own conversation drawer, so the
+  // shell's mobile bar stands down there — otherwise a phone shows two stacked
+  // bars and two hamburgers that open two different panels.
+  const onChatPage = location.pathname === '/dashboard' ||
+    location.pathname === '/dashboard/' ||
+    location.pathname.startsWith('/dashboard/chat');
 
   useEffect(() => {
     api<AppSettings>('/api/vx/settings', { method: 'GET' }).then(setSettings).catch(() => {});
   }, []);
+
+  // Never leave the nav drawer hanging open behind a page change.
+  useEffect(() => {
+    setOpen(false);
+  }, [location.pathname]);
 
   const isAdmin = profile?.role === 'admin' && profile.email.toLowerCase() === 'pazrochristopher@gmail.com';
 
@@ -119,20 +132,22 @@ export default function Dashboard() {
   return (
     <div className="min-h-screen">
       <VortexBackground />
-      {/* Mobile top bar */}
-      <div className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-slate-800/60 bg-[#06080f]/85 px-4 backdrop-blur-md md:hidden">
-        <button onClick={() => setOpen(true)} className="rounded p-1.5 text-slate-300 hover:text-cyan-300">
-          <Menu size={22} />
-        </button>
-        <div className="flex items-center gap-2">
-          <VortexLogo size={24} />
-          <span className="font-bold">Vortex <span className="text-gradient">AI</span></span>
+      {/* Mobile top bar — hidden on chat, which brings its own header. */}
+      {!onChatPage && (
+        <div className="sticky top-0 z-40 flex h-14 items-center justify-between border-b border-slate-800/60 bg-[#06080f]/85 px-4 backdrop-blur-md md:hidden">
+          <button onClick={() => setOpen(true)} className="rounded p-1.5 text-slate-300 hover:text-cyan-300">
+            <Menu size={22} />
+          </button>
+          <div className="flex items-center gap-2">
+            <VortexLogo size={24} />
+            <span className="font-bold">Vortex <span className="text-gradient">AI</span></span>
+          </div>
+          <div className="flex items-center gap-1.5">
+            <Zap size={14} className="text-cyan-400" />
+            <QuotaBadge variant="header" />
+          </div>
         </div>
-        <div className="flex items-center gap-1.5">
-          <Zap size={14} className="text-cyan-400" />
-          <QuotaBadge variant="header" />
-        </div>
-      </div>
+      )}
 
       {/* Mobile drawer */}
       {open && (
