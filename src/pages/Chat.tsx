@@ -417,7 +417,7 @@ export default function Chat() {
         <div className="flex min-w-0 items-center gap-2">
           <button
             onClick={() => setDrawer(true)}
-            className="rounded p-1.5 text-slate-300 hover:text-cyan-300 md:hidden"
+            className="-ml-1.5 rounded p-2 text-slate-300 transition-colors hover:text-cyan-300 active:bg-slate-800 md:hidden"
             aria-label="Show conversations"
           >
             <Menu size={20} />
@@ -507,7 +507,7 @@ export default function Chat() {
           e.preventDefault();
           void attachFiles(items.map((it) => it.getAsFile()).filter((f): f is File => !!f));
         }}
-        className={`border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md ${dragOver ? 'ring-2 ring-inset ring-cyan-500/60' : ''}`}
+        className={`border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md ${dragOver ? 'ring-2 ring-inset ring-cyan-500/60' : ''}`} style={{ paddingBottom: 'max(1rem, env(safe-area-inset-bottom))' }}
       >
         {attached.length > 0 && (
           <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2">
