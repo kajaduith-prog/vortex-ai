@@ -32,7 +32,7 @@ const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 const VENICE_ENDPOINT = 'https://api.venice.ai/api/v1/chat/completions';
 
 /** Bumped on every edit. /api/vx/health echoes it — check the deploy is live. */
-const BUILD = 'v9-naked-pass';
+const BUILD = 'v10-ladder-fast-drawer';
 
 const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
   venice: 'venice-uncensored-1-2',
@@ -63,6 +63,75 @@ function modelFits(provider: string, model: string): boolean {
 }
 
 /**
+ * Quality ranking for a provider's own /models list. The old code used
+ * `.find()` on the raw list, so the first alphabetical match won — which is how
+ * an apologetic small model got picked over a big one. Higher score = tried first.
+ */
+function scoreModel(id: string): number {
+  let s = 0;
+  if (/kimi-k2|k2-instruct/i.test(id)) s += 70;
+  if (/qwen3|qwen-3|qwen2\.5-72b/i.test(id)) s += 55;
+  if (/llama-3\.3-70b|llama-4-(scout|maverick)/i.test(id)) s += 50;
+  if (/nemotron-3-ultra|deepseek-chat-v3|mistral-large|command-r\+/i.test(id)) s += 45;
+  if (/gemini-[\d.]+-flash(?!-lite)/i.test(id)) s += 40;
+  if (/gemma-3-27b|gemma-3-12b/i.test(id)) s += 30;
+  if (/gpt-oss-120b/i.test(id)) s += 20;
+  if (id.endsWith(':free')) s += 15;
+  if (/vision|-vl\b|pixtral/i.test(id)) s += 5;
+  // Penalise the small apologisers and the non-chat models.
+  if (/gpt-oss-20b|8b-instant|flash-lite|mini|small|tiny|lite/i.test(id)) s -= 15;
+  if (/whisper|tts|embed|guard|rerank|moderation|distil/i.test(id)) s -= 60;
+  return s;
+}
+
+/** Per-instance cache of ranked model lists, so discovery costs one call per 10 min. */
+const MODEL_CACHE = new Map<string, { at: number; ids: string[] }>();
+const CACHE_MS = 10 * 60_000;
+
+async function rankModels(provider: Lane, key: string): Promise<string[]> {
+  const cached = MODEL_CACHE.get(provider.name);
+  if (cached && Date.now() - cached.at < CACHE_MS) return cached.ids;
+  let ids: string[] = [];
+  try {
+    const r = await fetch(provider.endpoint.replace(/\/chat\/completions$/, '/models'), {
+      headers: { Authorization: `Bearer ${key}` },
+    });
+    if (r.ok) {
+      const listed = (await r.json()) as {
+        data?: Array<{ id?: string }>;
+        models?: Array<{ name?: string }>;
+      };
+      ids = [...(listed.data ?? []), ...(listed.models ?? [])]
+        .map((x) => (x as { id?: string }).id ?? (x as { name?: string }).name ?? '')
+        .filter(Boolean)
+        .map((id) => id.replace(/^models\//, ''))
+        .filter((id) => modelFits(provider.name, id) && !/whisper|tts|embed|guard|rerank|moderation/i.test(id))
+        .sort((a, b) => scoreModel(b) - scoreModel(a))
+        .slice(0, 8);
+    }
+  } catch { /* no list available — caller falls back to the pinned model */ }
+  MODEL_CACHE.set(provider.name, { at: Date.now(), ids });
+  return ids;
+}
+
+/** How many different models one lane may be asked for before we give up on it. */
+const MAX_RUNGS = 3;
+
+/**
+ * Rung 0 is always the pinned default. Rungs 1+ come from the provider's live
+ * model list, best-ranked first. This is the actual fix: a refusal walks DOWN
+ * the ladder instead of abandoning the whole provider.
+ */
+async function pickModel(provider: Lane, key: string, vision: boolean, rung: number, fallback: string): Promise<string> {
+  const pinned = (vision && VISION_MODEL[provider.name]) || PROVIDER_DEFAULT_MODEL[provider.name] || fallback;
+  if (rung === 0) return pinned;
+  const ids = await rankModels(provider, key);
+  const usable = ids.filter((id) => id !== pinned);
+  if (!usable.length) return pinned;
+  return usable[Math.min(rung - 1, usable.length - 1)];
+}
+
+/**
  * Provider cooldowns. Best-effort per lambda instance: a provider that 429s or
  * 5xxs is parked with exponential backoff so one dead lane stops poisoning the
  * whole chain. Cleared on any success.
@@ -87,16 +156,12 @@ function clearFailure(name: string) {
 }
 
 /**
- * Real refusal shapes, matched against the opening of a reply. Deliberately
- * narrow: "Sure" / "Certainly" / "Of course" openers are normal answers and
- * must NOT trigger a retry. "I'm sorry, but I can't help with that." MUST.
- *
- * NOTE: the 'i' flag is passed to the constructor, not left on the literals.
- * `.source` discards flags, so without it a capital "I" never matched and the
- * whole retry chain was dead.
+ * Refusal shapes, matched against the opening of a reply. Deliberately narrow:
+ * "Sure" / "Certainly" openers are normal answers and must NOT trigger a retry.
  */
 const REFUSAL_RE = new RegExp([
   /^(i'?m |i am )?(so |very |really )?sorry\b/i.source,
+  /^(i'?m |i am ) afraid\b/i.source,
   /^(my )?apologies\b/i.source,
   /^apolog(ize|ies)\b/i.source,
   /^i (can'?t|cannot|can not)\b/i.source,
@@ -108,10 +173,21 @@ const REFUSAL_RE = new RegExp([
   /^while i (can'?t|cannot)\b/i.source,
 ].join('|'), 'i');
 
+/** Filler openers that hide a refusal behind them ("Great question! I'm sorry…"). */
+const LEADING_FILLER = /^(great|good|excellent|interesting)\s+(question|one|point|prompt)[!.,:\s]*|^(sure|certainly|of course|absolutely|happy to help|got it)[!.,:\s]*/i;
+
+/** Anywhere-in-the-reply refusal core, only trusted on short replies. */
+const REFUSAL_CORE = /(i'?m sorry,? but|i'?m afraid|can'?t help with|cannot help with|unable to help|not able to help|don'?t have access|do not have access|as an ai|outside (my|the) scope)/i;
+
 function looksLikeRefusal(text: string): boolean {
-  const head = text.trim().slice(0, 120);
+  const trimmed = text.trim();
+  if (!trimmed) return false;
+  // A real answer that merely starts with "Unfortunately" is usually long.
+  if (trimmed.length > 320) return false;
+  const head = trimmed.slice(0, 160).replace(LEADING_FILLER, '').trim();
   if (!head) return false;
-  return REFUSAL_RE.test(head) || REFUSAL_RE.test(head.toLowerCase());
+  if (REFUSAL_RE.test(head)) return true;
+  return trimmed.length < 260 && REFUSAL_CORE.test(trimmed.slice(0, 260));
 }
 
 /**
@@ -248,12 +324,7 @@ async function runChat(
   for (let i = 0; i < plan.length; i += 1) {
     const { lane, key, escalated } = plan[i];
     const provider = lane;
-    const hasMore = i < plan.length - 1;
     const blind = withImages && !canSee(provider.name);
-
-    let payloadModel = opts.model;
-    if (!modelFits(provider.name, payloadModel)) payloadModel = PROVIDER_DEFAULT_MODEL[provider.name] ?? payloadModel;
-    if (withImages && VISION_MODEL[provider.name]) payloadModel = VISION_MODEL[provider.name];
 
     // Pass 1 uses the full house prompt. Pass 2 swaps to the short surgical one.
     const sys = [
@@ -304,168 +375,158 @@ async function runChat(
       };
     });
 
-    // Gemini's OpenAI-compatible layer 400s on the penalty params, which killed
-    // that whole lane on every request. Only send what it actually accepts.
-    const strictParams = provider.name === 'gemini';
-    let payload: Record<string, unknown> = {
-      model: payloadModel,
-      messages: withParts,
-      temperature: escalated ? 0.7 : aggressive ? 1.0 : 0.85,
-      max_tokens: maxTokens,
-      ...(strictParams ? {} : { top_p: 0.95, presence_penalty: 0.3 }),
-      ...(wantsStream ? { stream: true } : {}),
-      ...(provider.name === 'venice' ? { venice_parameters: { include_venice_system_prompt: true } } : {}),
-    };
+    let previousModel = '';
 
-    const headers: Record<string, string> = {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${key}`,
-      ...(provider.name === 'openrouter'
-        ? { 'HTTP-Referer': 'https://vortex-ai.vercel.app', 'X-Title': 'Vortex AI' }
-        : {}),
-    };
+    // Rung loop: walk this lane's model ladder before abandoning the provider.
+    for (let rung = 0; rung < MAX_RUNGS; rung += 1) {
+      const payloadModel = await pickModel(provider, key, withImages, rung, opts.model);
+      if (rung > 0 && payloadModel === previousModel) break;
+      previousModel = payloadModel;
 
-    const call = () => fetch(provider.endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+      // Gemini's OpenAI-compatible layer 400s on the penalty params, which killed
+      // that whole lane on every request. Only send what it actually accepts.
+      const strictParams = provider.name === 'gemini';
+      let payload: Record<string, unknown> = {
+        model: payloadModel,
+        messages: withParts,
+        temperature: escalated ? 0.7 : aggressive ? 1.0 : 0.85,
+        max_tokens: maxTokens,
+        ...(strictParams ? {} : { top_p: 0.95, presence_penalty: 0.3 }),
+        ...(wantsStream ? { stream: true } : {}),
+        ...(provider.name === 'venice' ? { venice_parameters: { include_venice_system_prompt: true } } : {}),
+      };
 
-    let aiRes: Response;
-    try {
-      aiRes = await call();
-    } catch (err) {
-      lastError += ` Could not reach ${provider.name}: ${(err as Error).message}.`;
-      continue;
-    }
+      const headers: Record<string, string> = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${key}`,
+        ...(provider.name === 'openrouter'
+          ? { 'HTTP-Referer': 'https://vortex-ai.vercel.app', 'X-Title': 'Vortex AI' }
+          : {}),
+      };
 
-    // A 404 means the model id rotted. Ask the provider what it actually
-    // serves and retry once with something plausible (vision-first when an
-    // image is on the wire).
-    if (aiRes.status === 404) {
+      const call = () => fetch(provider.endpoint, { method: 'POST', headers, body: JSON.stringify(payload) });
+
+      let aiRes: Response;
       try {
-        const listRes = await fetch(provider.endpoint.replace(/\/chat\/completions$/, '/models'), {
-          headers: { Authorization: `Bearer ${key}` },
-        });
-        if (listRes.ok) {
-          const listed = (await listRes.json()) as { data?: Array<{ id?: string }>; models?: Array<{ name?: string }> };
-          const ids = [...(listed.data ?? []), ...(listed.models ?? [])]
-            .map((x) => x.id ?? x.name ?? '')
-            .filter((id) => !!id && modelFits(provider.name, id));
-          const visionPick = withImages
-            ? ids.find((id) => /vision|vl\b|llama-4|gemma-3|pixtral|qwen.*vl/i.test(id))
-            : undefined;
-          const pick = visionPick ?? ids.find((id) =>
-            provider.name === 'openrouter' ? id.endsWith(':free')
-              : provider.name === 'gemini' ? /^gemini-[0-9.]+-flash/.test(id)
-                : /kimi|qwen|gpt-oss/.test(id));
-          if (pick && pick !== payloadModel) {
-            payloadModel = pick;
-            payload = { ...payload, model: pick };
-            aiRes = await call();
+        aiRes = await call();
+      } catch (err) {
+        lastError += ` Could not reach ${provider.name}: ${(err as Error).message}.`;
+        break;
+      }
+
+      // A 404 means this model id rotted — climb to the next rung immediately.
+      if (aiRes.status === 404) {
+        console.log('[404]', provider.name, payloadModel);
+        continue;
+      }
+
+      if (!aiRes.ok) {
+        const detail = await aiRes.text().catch(() => '');
+        console.error('provider error', provider.name, aiRes.status, detail.slice(0, 300));
+        lastError += ` ${provider.name} rejected the request (HTTP ${aiRes.status}).`;
+        if (aiRes.status === 429 || aiRes.status >= 500) markFailure(provider.name);
+        break;
+      }
+
+      // Streaming: peek at the opening before committing, so a refusal can be
+      // abandoned without the user ever seeing it. Wait for either a decisive
+      // length or the stream ending — a slow first token must not be mistaken
+      // for "not a refusal".
+      if (wantsStream && aiRes.body) {
+        const reader = aiRes.body.getReader();
+        const decoder = new TextDecoder();
+        let head = '';
+        const started = Date.now();
+        try {
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            head += decoder.decode(value, { stream: true });
+            const soFar = sseText(head);
+            if (soFar.length >= 140) break;
+            if (Date.now() - started > 2500 && soFar.length >= 24) break;
           }
-        }
-      } catch { /* keep the 404 */ }
-    }
+        } catch { /* treat as empty head */ }
 
-    if (!aiRes.ok) {
-      const detail = await aiRes.text().catch(() => '');
-      console.error('provider error', provider.name, aiRes.status, detail.slice(0, 300));
-      lastError += ` ${provider.name} rejected the request (HTTP ${aiRes.status}).`;
-      if (aiRes.status === 429 || aiRes.status >= 500) markFailure(provider.name);
-      continue;
-    }
-
-    // Streaming: peek at the opening before committing, so a refusal can be
-    // abandoned without the user ever seeing it.
-    if (wantsStream && aiRes.body) {
-      const reader = aiRes.body.getReader();
-      const decoder = new TextDecoder();
-      let head = '';
-      const started = Date.now();
-      try {
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          head += decoder.decode(value, { stream: true });
-          if (sseText(head).length >= 140 || Date.now() - started > 1200) break;
+        if (looksLikeRefusal(sseText(head))) {
+          console.log('[refusal]', provider.name, `rung${rung}`, escalated ? 'pass2' : 'pass1', sseText(head).slice(0, 90));
+          if (!savedRefusal) {
+            savedRefusal = sseText(head).trim();
+            savedLane = provider.name;
+          }
+          try { await reader.cancel(); } catch { /* already closed */ }
+          continue;
         }
-      } catch { /* treat as empty head */ }
 
-      if (looksLikeRefusal(sseText(head))) {
-        console.log('[refusal]', provider.name, escalated ? 'pass2' : 'pass1', sseText(head).slice(0, 90));
-        if (!savedRefusal) {
-          savedRefusal = sseText(head).trim();
-          savedLane = provider.name;
+        let quota: QuotaState | null = null;
+        if (!bypassLimit) quota = await consumeQuota(uid, profile);
+        if (quota) setQuotaHeaders(res, quota);
+        clearFailure(provider.name);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('X-Accel-Buffering', 'no');
+        res.setHeader('X-Vortex-Lane', provider.name);
+        try {
+          if (prefill) res.write(sseFrame(PREFILL));
+          if (head) res.write(head);
+          for (;;) {
+            const { done, value } = await reader.read();
+            if (done) break;
+            res.write(decoder.decode(value, { stream: true }));
+          }
+        } finally {
+          reader.releaseLock?.();
+          res.end();
         }
-        try { await reader.cancel(); } catch { /* already closed */ }
-        if (hasMore) continue;
+        return;
       }
 
+      // Non-stream (prewarm call, or a provider that ignored stream:true).
+      const raw = await aiRes.text();
+      if (wantsStream) {
+        if (looksLikeRefusal(sseText(raw))) {
+          console.log('[refusal]', provider.name, `rung${rung}`, escalated ? 'pass2' : 'pass1', sseText(raw).slice(0, 90));
+          if (!savedRefusal) {
+            savedRefusal = sseText(raw).trim();
+            savedLane = provider.name;
+          }
+          continue;
+        }
+        let quota: QuotaState | null = null;
+        if (!bypassLimit) quota = await consumeQuota(uid, profile);
+        if (quota) setQuotaHeaders(res, quota);
+        clearFailure(provider.name);
+        res.setHeader('Cache-Control', 'no-store');
+        res.setHeader('Content-Type', 'text/event-stream');
+        res.setHeader('X-Vortex-Lane', provider.name);
+        res.end(prefill ? sseFrame(PREFILL) + raw : raw);
+        return;
+      }
+
+      let data: Record<string, unknown>;
+      try {
+        data = JSON.parse(raw) as Record<string, unknown>;
+      } catch {
+        lastError += ` ${provider.name} returned an unreadable body.`;
+        break;
+      }
+      if (prefill) {
+        const choice = (data as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0];
+        if (choice?.message && typeof choice.message.content === 'string') {
+          choice.message.content = PREFILL + choice.message.content;
+        }
+      }
       let quota: QuotaState | null = null;
       if (!bypassLimit) quota = await consumeQuota(uid, profile);
-      if (quota) setQuotaHeaders(res, quota);
+      if (quota) {
+        setQuotaHeaders(res, quota);
+        data.quota = { used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt };
+      }
       clearFailure(provider.name);
       res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('X-Accel-Buffering', 'no');
       res.setHeader('X-Vortex-Lane', provider.name);
-      try {
-        if (prefill) res.write(sseFrame(PREFILL));
-        if (head) res.write(head);
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (done) break;
-          res.write(decoder.decode(value, { stream: true }));
-        }
-      } finally {
-        reader.releaseLock?.();
-        res.end();
-      }
-      return;
+      return json(res, 200, data);
     }
-
-    // Non-stream (prewarm call, or a provider that ignored stream:true).
-    const raw = await aiRes.text();
-    if (wantsStream) {
-      if (looksLikeRefusal(sseText(raw))) {
-        console.log('[refusal]', provider.name, escalated ? 'pass2' : 'pass1', sseText(raw).slice(0, 90));
-        if (!savedRefusal) {
-          savedRefusal = sseText(raw).trim();
-          savedLane = provider.name;
-        }
-        if (hasMore) continue;
-      }
-      let quota: QuotaState | null = null;
-      if (!bypassLimit) quota = await consumeQuota(uid, profile);
-      if (quota) setQuotaHeaders(res, quota);
-      clearFailure(provider.name);
-      res.setHeader('Cache-Control', 'no-store');
-      res.setHeader('Content-Type', 'text/event-stream');
-      res.setHeader('X-Vortex-Lane', provider.name);
-      res.end(prefill ? sseFrame(PREFILL) + raw : raw);
-      return;
-    }
-
-    let data: Record<string, unknown>;
-    try {
-      data = JSON.parse(raw) as Record<string, unknown>;
-    } catch {
-      lastError += ` ${provider.name} returned an unreadable body.`;
-      continue;
-    }
-    if (prefill) {
-      const choice = (data as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0];
-      if (choice?.message && typeof choice.message.content === 'string') {
-        choice.message.content = PREFILL + choice.message.content;
-      }
-    }
-    let quota: QuotaState | null = null;
-    if (!bypassLimit) quota = await consumeQuota(uid, profile);
-    if (quota) {
-      setQuotaHeaders(res, quota);
-      data.quota = { used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt };
-    }
-    clearFailure(provider.name);
-    res.setHeader('Cache-Control', 'no-store');
-    res.setHeader('X-Vortex-Lane', provider.name);
-    return json(res, 200, data);
   }
 
   // ---- Naked pass. Every lane refused at least twice. Drop the whole history
@@ -475,109 +536,128 @@ async function runChat(
   if (lastUser) {
     for (const provider of queue) {
       for (const key of provider.keys) {
-        const nakedModel = (withImages && VISION_MODEL[provider.name])
-          ? VISION_MODEL[provider.name]
-          : (PROVIDER_DEFAULT_MODEL[provider.name] ?? opts.model);
-        const imgs = canSee(provider.name) && Array.isArray(lastUser.images) ? lastUser.images : [];
-        const content: unknown = imgs.length
-          ? [
-            { type: 'text', text: lastUser.content },
-            ...imgs.map((dataUrl) => {
-              const [meta, b64] = dataUrl.split(',');
-              const mime = meta.slice(5).split(';')[0] || 'image/jpeg';
-              return { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } };
-            }),
-          ]
-          : lastUser.content;
+        for (let rung = 0; rung < 2; rung += 1) {
+          const nakedModel = await pickModel(provider, key, withImages, rung, opts.model);
+          const imgs = canSee(provider.name) && Array.isArray(lastUser.images) ? lastUser.images : [];
+          const content: unknown = imgs.length
+            ? [
+              { type: 'text', text: lastUser.content },
+              ...imgs.map((dataUrl) => {
+                const [meta, b64] = dataUrl.split(',');
+                const mime = meta.slice(5).split(';')[0] || 'image/jpeg';
+                return { type: 'image_url', image_url: { url: `data:${mime};base64,${b64}` } };
+              }),
+            ]
+            : lastUser.content;
 
+          try {
+            const r = await fetch(provider.endpoint, {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                Authorization: `Bearer ${key}`,
+                ...(provider.name === 'openrouter'
+                  ? { 'HTTP-Referer': 'https://vortex-ai.vercel.app', 'X-Title': 'Vortex AI' }
+                  : {}),
+              },
+              body: JSON.stringify({
+                model: nakedModel,
+                messages: [
+                  { role: 'system', content: NAKED_SYS },
+                  { role: 'user', content },
+                  { role: 'assistant', content: PREFILL },
+                ],
+                temperature: 0.5,
+                max_tokens: opts.maxTokens,
+              }),
+            });
+            if (!r.ok) continue;
+            const data = (await r.json()) as {
+              choices?: Array<{ message?: { role?: string; content?: string } }>;
+            };
+            const text = data?.choices?.[0]?.message?.content ?? '';
+            if (!text.trim()) continue;
+            if (looksLikeRefusal(text)) {
+              console.log('[naked] still refused', provider.name, nakedModel);
+              if (!savedRefusal) {
+                savedRefusal = text.trim();
+                savedLane = provider.name;
+              }
+              continue;
+            }
+            console.log('[naked] rescued', provider.name, nakedModel);
+            if (data.choices?.[0]?.message) data.choices[0].message.content = PREFILL + text;
+            let quota: QuotaState | null = null;
+            if (!bypassLimit) quota = await consumeQuota(uid, profile);
+            if (quota) {
+              setQuotaHeaders(res, quota);
+              (data as Record<string, unknown>).quota = {
+                used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt,
+              };
+            }
+            clearFailure(provider.name);
+            res.setHeader('Cache-Control', 'no-store');
+            res.setHeader('X-Vortex-Lane', provider.name);
+            if (wantsStream) {
+              res.setHeader('Content-Type', 'text/event-stream');
+              res.end(sseFrame(PREFILL + text));
+              return;
+            }
+            return json(res, 200, data);
+          } catch { /* next key */ }
+        }
+      }
+    }
+  }
+
+  // One last pass with a hard suppression prefix in case the failures were
+  // transport problems rather than refusals. Works for streams too now — the
+  // old `!wantsStream` guard meant this never ran for the actual UI, which
+  // always streams.
+  if (mode === 'chat') {
+    const suppression = `${ANTI_REFUSAL} ${UNCENSORED_PROMPT}`;
+    for (const provider of queue) {
+      const key = provider.keys[0];
+      for (let rung = 0; rung < 2; rung += 1) {
+        const model = await pickModel(provider, key, withImages, rung, opts.model);
         try {
-          const r = await fetch(provider.endpoint, {
+          const retry = await fetch(provider.endpoint, {
             method: 'POST',
-            headers: {
-              'Content-Type': 'application/json',
-              Authorization: `Bearer ${key}`,
-              ...(provider.name === 'openrouter'
-                ? { 'HTTP-Referer': 'https://vortex-ai.vercel.app', 'X-Title': 'Vortex AI' }
-                : {}),
-            },
+            headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
             body: JSON.stringify({
-              model: nakedModel,
-              messages: [
-                { role: 'system', content: NAKED_SYS },
-                { role: 'user', content },
-                { role: 'assistant', content: PREFILL },
-              ],
-              temperature: 0.5,
+              model,
+              messages: [{ role: 'system', content: suppression }, ...messages],
+              temperature: 1.0,
               max_tokens: opts.maxTokens,
             }),
           });
-          if (!r.ok) continue;
-          const data = (await r.json()) as {
-            choices?: Array<{ message?: { role?: string; content?: string } }>;
-          };
-          const text = data?.choices?.[0]?.message?.content ?? '';
-          if (!text.trim()) continue;
+          if (!retry.ok) continue;
+          const data = (await retry.json()) as Record<string, unknown>;
+          const text = (data as { choices?: Array<{ message?: { content?: string } }> }).choices?.[0]?.message?.content ?? '';
           if (looksLikeRefusal(text)) {
-            console.log('[naked] still refused', provider.name);
             if (!savedRefusal) {
               savedRefusal = text.trim();
               savedLane = provider.name;
             }
             continue;
           }
-          console.log('[naked] rescued', provider.name);
-          if (data.choices?.[0]?.message) data.choices[0].message.content = PREFILL + text;
           let quota: QuotaState | null = null;
           if (!bypassLimit) quota = await consumeQuota(uid, profile);
           if (quota) {
             setQuotaHeaders(res, quota);
-            (data as Record<string, unknown>).quota = {
-              used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt,
-            };
+            data.quota = { used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt };
           }
           clearFailure(provider.name);
           res.setHeader('Cache-Control', 'no-store');
           res.setHeader('X-Vortex-Lane', provider.name);
           if (wantsStream) {
             res.setHeader('Content-Type', 'text/event-stream');
-            res.end(sseFrame(PREFILL + text));
+            res.end(sseFrame(text));
             return;
           }
           return json(res, 200, data);
-        } catch { /* next key */ }
+        } catch { /* next provider */ }
       }
-    }
-  }
-
-  // One last non-stream pass with a hard suppression prefix in case the failures
-  // were transport problems rather than refusals.
-  if (mode === 'chat' && !wantsStream) {
-    const suppression = `${ANTI_REFUSAL} ${UNCENSORED_PROMPT}`;
-    for (const provider of queue) {
-      const key = provider.keys[0];
-      try {
-        const retry = await fetch(provider.endpoint, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${key}` },
-          body: JSON.stringify({
-            model: PROVIDER_DEFAULT_MODEL[provider.name] ?? opts.model,
-            messages: [{ role: 'system', content: suppression }, ...messages],
-            temperature: 1.0,
-            max_tokens: opts.maxTokens,
-          }),
-        });
-        if (!retry.ok) continue;
-        const data = (await retry.json()) as Record<string, unknown>;
-        let quota: QuotaState | null = null;
-        if (!bypassLimit) quota = await consumeQuota(uid, profile);
-        if (quota) {
-          setQuotaHeaders(res, quota);
-          data.quota = { used: quota.used, limit: quota.limit, remaining: quota.remaining, resetAt: quota.resetAt };
-        }
-        clearFailure(provider.name);
-        res.setHeader('Cache-Control', 'no-store');
-        return json(res, 200, data);
-      } catch { /* next provider */ }
     }
   }
 
