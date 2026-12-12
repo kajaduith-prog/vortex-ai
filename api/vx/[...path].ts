@@ -24,7 +24,7 @@ const OPENROUTER_ENDPOINT = 'https://openrouter.ai/api/v1/chat/completions';
 
 const PROVIDER_DEFAULT_MODEL: Record<string, string> = {
   gemini: 'gemini-2.5-flash',
-  openrouter: 'meta-llama/llama-3.3-70b-instruct',
+  openrouter: 'cognitivecomputations/dolphin-mistral-24b-venice-edition:free',
   groq: 'llama-3.1-8b-instant',
 };
 
