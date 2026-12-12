@@ -187,7 +187,8 @@ export default function Chat() {
 
   async function send(e?: FormEvent, text?: string) {
     e?.preventDefault();
-    const content = (text ?? input).trim();
+    const typed = (text ?? input).trim();
+    const content = typed || (attached.length ? 'Describe this image.' : '');
     if ((!content && attached.length === 0) || busy) return;
     abortRef.current?.abort();
     setInput('');
@@ -564,7 +565,7 @@ export default function Chat() {
           />
           <button
             type="submit"
-            disabled={busy || limitReached || !input.trim()}
+            disabled={busy || limitReached || (!input.trim() && attached.length === 0)}
             className="vx-btn vx-btn-primary h-[42px] px-4"
             aria-label="Send"
           >
