@@ -1,5 +1,9 @@
 import { memo, useCallback, useEffect, useRef, useState, type DragEvent, type FormEvent } from 'react';
-import { SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X, Menu } from 'lucide-react';
+import { NavLink } from 'react-router-dom';
+import {
+  SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X, Menu,
+  Code2, Waves, ImageIcon, Video, LineChart, Search, Shield, Settings,
+} from 'lucide-react';
 import { compressImage, MAX_IMAGES, validateImage, type AttachedImage } from '@/lib/chat-images';
 import { api } from '@/lib/api';
 import { useAuth } from '@/context/AuthContext';
@@ -17,6 +21,18 @@ const SUGGESTIONS = [
   'Write a product description for a smart water bottle',
   'Brainstorm names for a coffee subscription startup',
   'Summarize the pros and cons of remote work',
+];
+
+/** Nav lives here as well as in the shell, because the shell bar stands down on
+ *  this page — without it the rest of the app would be unreachable on a phone. */
+const NAV = [
+  { to: '/dashboard/chat', label: 'Chat', icon: MessageSquare },
+  { to: '/dashboard/agent', label: 'Coding Agent', icon: Code2 },
+  { to: '/dashboard/liquidity', label: 'Liquidity Simulator', icon: Waves },
+  { to: '/dashboard/images', label: 'Image Generator', icon: ImageIcon },
+  { to: '/dashboard/video', label: 'Video Editor', icon: Video },
+  { to: '/dashboard/crypto', label: 'Crypto Tracker', icon: LineChart },
+  { to: '/dashboard/search', label: 'Deep Search', icon: Search },
 ];
 
 const FENCE_SPLIT = /```[\s\S]*?```/;
@@ -112,7 +128,7 @@ const ConvRow = memo(function ConvRow({
 });
 
 export default function Chat() {
-  const { refreshProfile, getToken } = useAuth();
+  const { refreshProfile, getToken, profile } = useAuth();
   const quota = useQuota();
   const [messages, setMessages] = useState<Msg[]>([]);
   const [input, setInput] = useState('');
@@ -129,6 +145,9 @@ export default function Chat() {
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [chats, setChats] = useState<ChatRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
+
+  const isAdmin = profile?.role === 'admin' &&
+    profile?.email?.toLowerCase() === 'pazrochristopher@gmail.com';
 
   useEffect(() => () => abortRef.current?.abort(), []);
 
@@ -397,7 +416,9 @@ export default function Chat() {
         streamed = data?.choices?.[0]?.message?.content ?? '';
       }
       if (raf) cancelAnimationFrame(raf);
-      const reply = streamed;
+      // A refusal carries the "Here you go:" prefill it never used — drop it so
+      // the bubble doesn't read "Here you go: I'm sorry".
+      const reply = refused ? streamed.replace(/^here you go:?\s*/i, '') : streamed;
 
       if (!reply.trim()) {
         dropPlaceholder();
@@ -455,11 +476,11 @@ export default function Chat() {
 
   return (
     <div className="flex h-[100dvh] md:h-screen">
-      {/* Mobile drawer: always mounted, animated with transform so opening never
-          waits on a React mount of the whole conversation list. The state flip is
-          deliberately NOT wrapped in startTransition — a transition is low
-          priority and gets queued behind the streaming token updates, which is
-          exactly why the menu used to take a second to respond. */}
+      {/* Mobile drawer: nav on top, conversations below. The shell bar stands
+          down on this page, so this panel is the only route to the rest of the
+          app on a phone. Always mounted, animated with transform, and the state
+          flip is NOT wrapped in startTransition — a transition is low priority
+          and queues behind the streaming token updates. */}
       <div
         className={`fixed inset-0 z-50 md:hidden ${drawer ? '' : 'pointer-events-none'}`}
         aria-hidden={!drawer}
@@ -474,14 +495,62 @@ export default function Chat() {
           }`}
         >
           <div className="flex items-center justify-between px-4 pt-4">
-            <span className="text-sm font-medium text-slate-200">Conversations</span>
-            <button onClick={() => setDrawer(false)} className="grid h-11 w-11 place-items-center rounded text-slate-400 hover:text-slate-200" aria-label="Close">
+            <span className="text-sm font-medium text-slate-200">Menu</span>
+            <button onClick={() => setDrawer(false)} className="grid h-11 w-11 place-items-center rounded text-slate-400 hover:text-slate-200" aria-label="Close menu">
               <X size={18} />
             </button>
           </div>
+
+          <nav className="mt-1 space-y-1 px-2">
+            {NAV.map((item) => (
+              <NavLink
+                key={item.to}
+                to={item.to}
+                onClick={() => setDrawer(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                    isActive
+                      ? 'bg-cyan-500/10 text-cyan-300'
+                      : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                  }`
+                }
+              >
+                <item.icon size={17} />
+                {item.label}
+              </NavLink>
+            ))}
+            {isAdmin && (
+              <NavLink
+                to="/dashboard/admin"
+                onClick={() => setDrawer(false)}
+                className={({ isActive }) =>
+                  `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                    isActive ? 'bg-red-500/10 text-red-300' : 'text-slate-400 hover:bg-slate-800/60 hover:text-red-300'
+                  }`
+                }
+              >
+                <Shield size={17} /> Super Admin Panel
+              </NavLink>
+            )}
+            <NavLink
+              to="/dashboard/settings"
+              onClick={() => setDrawer(false)}
+              className={({ isActive }) =>
+                `flex items-center gap-3 rounded-lg px-3 py-2 text-sm transition-colors ${
+                  isActive ? 'bg-cyan-500/10 text-cyan-300' : 'text-slate-400 hover:bg-slate-800/60 hover:text-slate-200'
+                }`
+              }
+            >
+              <Settings size={17} /> Settings
+            </NavLink>
+          </nav>
+
+          <div className="mx-3 mt-3 border-t border-slate-800/80 pt-3">
+            <span className="px-1 text-[11px] uppercase tracking-wide text-slate-500">Conversations</span>
+          </div>
           <button
             onClick={() => { newChat(); setDrawer(false); }}
-            className="mx-3 mt-3 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
+            className="mx-3 mt-2 flex items-center justify-center gap-1.5 rounded-lg border border-slate-700 px-3 py-2 text-xs font-medium text-slate-300 transition-colors hover:border-cyan-500/40 hover:text-cyan-200"
           >
             <Plus size={14} /> New chat
           </button>
@@ -533,7 +602,7 @@ export default function Chat() {
             onPointerDown={() => setDrawer(true)}
             className="-ml-1.5 grid h-11 w-11 place-items-center rounded text-slate-300 transition-colors hover:text-cyan-300 active:bg-slate-800 md:hidden"
             style={{ touchAction: 'manipulation' }}
-            aria-label="Show conversations"
+            aria-label="Open menu"
             aria-expanded={drawer}
           >
             <Menu size={20} />
