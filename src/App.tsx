@@ -1,8 +1,7 @@
-import { UserButton, useAuth as useClerkAuth } from '@clerk/react';
+import { useAuth as useClerkAuth } from '@clerk/react';
 import { BrowserRouter, Routes, Route, Navigate } from 'react-router-dom';
 import { AuthProvider, useAuth } from '@/context/AuthContext';
 import { QuotaProvider } from '@/context/QuotaContext';
-import { ThemeToggle } from '@/context/ThemeContext';
 import { VortexLogo } from '@/components/VortexFX';
 import Landing from '@/pages/Landing';
 import Auth from '@/pages/Auth';
@@ -67,52 +66,37 @@ function AdminOnly({ children }: { children: React.ReactNode }) {
   return <>{children}</>;
 }
 
-function SignedInUserButton() {
-  const { isLoaded, isSignedIn } = useClerkAuth();
-  if (!isLoaded || !isSignedIn) return null;
-  return (
-    <div className="rounded-full border border-[var(--vx-border)] bg-[var(--vx-surface)] p-0.5 backdrop-blur-md">
-      <UserButton />
-    </div>
-  );
-}
-
 export default function App() {
   return (
     <BrowserRouter>
       <AuthProvider>
         <QuotaProvider>
-        <Routes>
-          <Route path="/" element={<Landing />} />
-          <Route path="/login/*" element={<Auth mode="signin" />} />
-          <Route path="/signup/*" element={<Auth mode="signup" />} />
-          <Route
-            path="/dashboard"
-            element={
-              <RequireAuth>
-                <Dashboard />
-              </RequireAuth>
-            }
-          >
-            <Route index element={<Chat />} />
-            <Route path="chat" element={<Chat />} />
-            <Route path="agent" element={<Agent />} />
-            <Route path="liquidity" element={<Liquidity />} />
-            <Route path="images" element={<Images />} />
-            <Route path="video" element={<VideoEditor />} />
-            <Route path="crypto" element={<Crypto />} />
-            <Route path="search" element={<DeepSearch />} />
-            <Route path="settings" element={<Settings />} />
-            <Route path="admin" element={<AdminOnly><Admin /></AdminOnly>} />
-          </Route>
-          <Route path="*" element={<Navigate to="/" replace />} />
-        </Routes>
-        {/* Theme + account: inline on mobile (no overlap with the composer), floating on desktop */}
-        <div className="fixed bottom-4 right-4 z-40 hidden items-center gap-2 md:flex">
-          <ThemeToggle />
-          <SignedInUserButton />
-        </div>
-      </QuotaProvider>
+          <Routes>
+            <Route path="/" element={<Landing />} />
+            <Route path="/login/*" element={<Auth mode="signin" />} />
+            <Route path="/signup/*" element={<Auth mode="signup" />} />
+            <Route
+              path="/dashboard"
+              element={
+                <RequireAuth>
+                  <Dashboard />
+                </RequireAuth>
+              }
+            >
+              <Route index element={<Chat />} />
+              <Route path="chat" element={<Chat />} />
+              <Route path="agent" element={<Agent />} />
+              <Route path="liquidity" element={<Liquidity />} />
+              <Route path="images" element={<Images />} />
+              <Route path="video" element={<VideoEditor />} />
+              <Route path="crypto" element={<Crypto />} />
+              <Route path="search" element={<DeepSearch />} />
+              <Route path="settings" element={<Settings />} />
+              <Route path="admin" element={<AdminOnly><Admin /></AdminOnly>} />
+            </Route>
+            <Route path="*" element={<Navigate to="/" replace />} />
+          </Routes>
+        </QuotaProvider>
       </AuthProvider>
     </BrowserRouter>
   );
