@@ -334,7 +334,7 @@ export default function Chat() {
       const status = (err as { status?: number }).status;
       if (status === 429) quota.applyServer((err as { body?: { quota?: unknown } }).body?.quota);
       const body = (err as { body?: { limit_reached?: boolean; no_key?: boolean } }).body;
-      if (status === 502) setError('All providers are rate limited or unavailable right now. The app tried each configured provider — wait a moment and try again.');
+      if (status === 502) setError(`All providers failed. Server said: ${err instanceof Error ? err.message : 'unknown error'}`);
       else if (status === 503 && body?.no_key) setError('No provider keys are configured. An admin can add keys in Settings → Docs.');
       else setError(err instanceof Error ? err.message : 'Something went wrong.');
       setMessages((m) => m.slice(0, nextMessages.length - 1));
