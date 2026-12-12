@@ -9,7 +9,7 @@ import { useQuota } from '@/context/QuotaContext';
 import { CodeBlock, CodeMessageBar, parseFences } from '@/components/CodeBlock';
 import { FLAGS } from '@/lib/flags';
 
-type Msg = { role: 'user' | 'assistant'; content: string; images?: Array<{ name: string; dataUrl: string }> };
+type Msg = { role: 'user' | 'assistant'; content: string; images?: Array<{ name: string; dataUrl: string }>; lane?: string };
 type ChatRow = { id: string; title: string; created_at: string };
 
 const SUGGESTIONS = [
@@ -19,8 +19,11 @@ const SUGGESTIONS = [
   'Summarize the pros and cons of remote work',
 ];
 
+const FENCE_SPLIT = /```[\s\S]*?```/;
+
 const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: string) => void }) {
   const snippets = FLAGS.CHAT_CODE_BLOCK && m.role === 'assistant' ? parseFences(m.content) : [];
+  const waiting = m.role === 'assistant' && !m.content;
   return (
     <div className={`fade-up flex gap-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
       {m.role === 'assistant' && <VortexLogo size={30} />}
@@ -40,11 +43,17 @@ const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: str
             ))}
           </div>
         ) : null}
-        {snippets.length === 0 ? (
+        {waiting ? (
+          <span className="flex items-center gap-1.5 py-0.5">
+            <span className="typing-dot" />
+            <span className="typing-dot" />
+            <span className="typing-dot" />
+          </span>
+        ) : snippets.length === 0 ? (
           <span className="whitespace-pre-wrap">{m.content}</span>
         ) : (
           <>
-            {m.content.split(/```[sS]*?```/).map((prose, pi) => (
+            {m.content.split(FENCE_SPLIT).map((prose, pi) => (
               <span key={pi}>
                 {prose.trim() && <span className="block whitespace-pre-wrap">{prose.trim()}</span>}
                 {snippets[pi] && <CodeBlock snippet={snippets[pi]} />}
@@ -53,6 +62,9 @@ const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: str
             <div className="mt-2"><CodeMessageBar snippets={snippets} /></div>
           </>
         )}
+        {m.lane && m.content ? (
+          <span className="mt-1.5 block text-[10px] uppercase tracking-wide text-slate-500">via {m.lane}</span>
+        ) : null}
       </div>
     </div>
   );
@@ -73,6 +85,7 @@ export default function Chat() {
   const [drawer, setDrawer] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
+  const textRef = useRef<HTMLTextAreaElement>(null);
   const [chats, setChats] = useState<ChatRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
 
@@ -81,6 +94,14 @@ export default function Chat() {
   useEffect(() => {
     endRef.current?.scrollIntoView({ behavior: 'smooth' });
   }, [messages]);
+
+  // Grow the composer with the text instead of scrolling inside one row.
+  useEffect(() => {
+    const el = textRef.current;
+    if (!el) return;
+    el.style.height = 'auto';
+    el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
+  }, [input]);
 
   // Lock body scroll while the mobile drawer is open.
   useEffect(() => {
@@ -157,6 +178,7 @@ export default function Chat() {
   }
 
   function newChat() {
+    abortRef.current?.abort();
     setMessages([]);
     setConversationId(null);
     setError(null);
@@ -201,6 +223,25 @@ export default function Chat() {
     }
   }
 
+  /** Replace the trailing assistant bubble with final text. */
+  function settle(text: string, lane?: string) {
+    setMessages((m) => {
+      const next = [...m];
+      const last = next[next.length - 1];
+      if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: text, lane };
+      return next;
+    });
+  }
+
+  /** Drop the empty assistant placeholder, keep the user's turn on screen. */
+  function dropPlaceholder() {
+    setMessages((m) => {
+      const next = [...m];
+      while (next.length && next[next.length - 1].role === 'assistant' && !next[next.length - 1].content) next.pop();
+      return next;
+    });
+  }
+
   async function send(e?: FormEvent, text?: string) {
     e?.preventDefault();
     const typed = (text ?? input).trim();
@@ -217,12 +258,16 @@ export default function Chat() {
     setAttached([]);
     quota.consume();
 
+    let token: string | null = null;
+    let chatId: string | null = conversationId;
+    let streamed = '';
+    let lane: string | undefined;
+
     try {
-      const token = await getToken();
+      token = await getToken();
       if (!token) throw new Error('Please sign in to chat.');
 
       // Ensure a chat row exists (persisted history)
-      let chatId = conversationId;
       if (!chatId) {
         const chat = await api<{ id: string }>('/api/vx/chats', {
           method: 'POST',
@@ -240,7 +285,6 @@ export default function Chat() {
 
       const controller = new AbortController();
       abortRef.current = controller;
-      let streamed = '';
       const streamRes = await fetch('/api/vx/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
@@ -253,7 +297,8 @@ export default function Chat() {
             content: m.content,
             ...(i === arr.length - 1 && m.images?.length ? { images: m.images.map((im) => im.dataUrl) } : {}),
           })),
-          model: 'llama-3.3-70b-versatile',
+          // No model pinned on purpose: the server picks the right one per lane
+          // (vision lanes get a vision model, Groq gets a text model).
         }),
         signal: controller.signal,
       });
@@ -264,6 +309,7 @@ export default function Chat() {
         err.body = errBody;
         throw err;
       }
+      lane = streamRes.headers.get('x-vortex-lane') ?? undefined;
       if (streamRes.headers.get('x-quota-remaining')) {
         quota.applyServer({
           used: Number(streamRes.headers.get('x-quota-limit') ?? quota.limit) - Number(streamRes.headers.get('x-quota-remaining') ?? 0),
@@ -284,46 +330,43 @@ export default function Chat() {
         setMessages((m) => {
           const next = [...m];
           const last = next[next.length - 1];
-          if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: pending };
+          if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: pending, lane };
           return next;
         });
       };
-      const reply = await (async () => {
-        // seed an empty assistant bubble that streams into place
-        setMessages((m) => [...m, { role: 'assistant', content: '' }]);
-        if (reader) {
-          for (;;) {
-            const { done, value } = await reader.read();
-            if (done) break;
-            buffer += decoder.decode(value, { stream: true });
-            const lines = buffer.split('\n\n');
-            buffer = lines.pop() ?? '';
-            for (const line of lines) {
-              const data = line.replace(/^data: /, '').trim();
-              if (!data || data === '[DONE]') continue;
-              try {
-                const parsed = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
-                streamed += parsed.choices?.[0]?.delta?.content ?? '';
-                pending = streamed;
-                if (!raf) raf = requestAnimationFrame(flush);
-              } catch { /* partial chunk */ }
-            }
+      // seed an empty assistant bubble that streams into place
+      setMessages((m) => [...m, { role: 'assistant', content: '' }]);
+      if (reader) {
+        for (;;) {
+          const { done, value } = await reader.read();
+          if (done) break;
+          buffer += decoder.decode(value, { stream: true });
+          const lines = buffer.split('\n\n');
+          buffer = lines.pop() ?? '';
+          for (const line of lines) {
+            const data = line.replace(/^data: /, '').trim();
+            if (!data || data === '[DONE]') continue;
+            try {
+              const parsed = JSON.parse(data) as { choices?: Array<{ delta?: { content?: string } }> };
+              streamed += parsed.choices?.[0]?.delta?.content ?? '';
+              pending = streamed;
+              if (!raf) raf = requestAnimationFrame(flush);
+            } catch { /* partial chunk */ }
           }
-        } else {
-          const data = await streamRes.json();
-          streamed = data?.choices?.[0]?.message?.content ?? '';
         }
-        if (raf) cancelAnimationFrame(raf);
-        return streamed;
-      })();
-      if (!reply) throw new Error('The AI returned an empty response. Try again.');
+      } else {
+        const data = await streamRes.json();
+        streamed = data?.choices?.[0]?.message?.content ?? '';
+      }
+      if (raf) cancelAnimationFrame(raf);
+      const reply = streamed;
 
-      setMessages((m) => {
-        const next = [...m];
-        const last = next[next.length - 1];
-        if (last?.role === 'assistant') next[next.length - 1] = { ...last, content: reply };
-        return next;
-      });
+      if (!reply.trim()) {
+        dropPlaceholder();
+        throw new Error('The AI returned an empty response. Try again.');
+      }
+
+      settle(reply, lane);
       await api(`/api/vx/chats/${chatId}/messages`, {
         method: 'POST',
         token,
@@ -332,12 +375,36 @@ export default function Chat() {
       await refreshProfile();
     } catch (err) {
       const status = (err as { status?: number }).status;
+      const aborted = (err as Error)?.name === 'AbortError';
+      const partial = streamed.trim();
+
+      if (aborted) {
+        // Superseded by a newer send: keep whatever already arrived.
+        if (partial) settle(partial, lane);
+        else dropPlaceholder();
+        if (chatId && token && partial) {
+          void api(`/api/vx/chats/${chatId}/messages`, {
+            method: 'POST',
+            token,
+            body: JSON.stringify({ role: 'assistant', content: partial }),
+          }).catch(() => {});
+        }
+        quota.rollback();
+        return;
+      }
+
+      if (partial) {
+        settle(partial, lane);
+      } else {
+        dropPlaceholder();
+        setInput((cur) => (cur ? cur : content));
+      }
+
       if (status === 429) quota.applyServer((err as { body?: { quota?: unknown } }).body?.quota);
       const body = (err as { body?: { limit_reached?: boolean; no_key?: boolean } }).body;
       if (status === 502) setError(`All providers failed. Server said: ${err instanceof Error ? err.message : 'unknown error'}`);
       else if (status === 503 && body?.no_key) setError('No provider keys are configured. An admin can add keys in Settings → Docs.');
       else setError(err instanceof Error ? err.message : 'Something went wrong.');
-      setMessages((m) => m.slice(0, nextMessages.length - 1));
       quota.rollback();
     } finally {
       setBusy(false);
@@ -499,17 +566,6 @@ export default function Chat() {
             <Bubble key={i} m={m} onImage={setLightbox} />
           ))}
 
-          {busy && (
-            <div className="flex items-center gap-3">
-              <VortexLogo size={30} />
-              <div className="vx-card flex items-center gap-1.5 px-4 py-3.5">
-                <span className="typing-dot" />
-                <span className="typing-dot" />
-                <span className="typing-dot" />
-              </div>
-            </div>
-          )}
-
           {error && (
             <p className="rounded-lg border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-300">
               {error}
@@ -540,7 +596,7 @@ export default function Chat() {
           void attachFiles(items.map((it) => it.getAsFile()).filter((f): f is File => !!f));
         }}
         className={`border-t border-slate-800/60 bg-[#0b1120]/70 p-4 backdrop-blur-md ${dragOver ? 'ring-2 ring-inset ring-cyan-500/60' : ''}`}
-        style={{ paddingBottom: 'max(3.75rem, calc(env(safe-area-inset-bottom) + 3rem))' }}
+        style={{ paddingBottom: 'max(1.25rem, calc(env(safe-area-inset-bottom) + 1rem))' }}
       >
         {attached.length > 0 && (
           <div className="mx-auto mb-2 flex max-w-3xl flex-wrap gap-2">
@@ -579,8 +635,10 @@ export default function Chat() {
             <Paperclip size={16} />
           </button>
           <textarea
+            ref={textRef}
             rows={1}
             value={input}
+            enterKeyHint="send"
             onChange={(e) => setInput(e.target.value)}
             onKeyDown={(e) => {
               if (e.key === 'Enter' && !e.shiftKey) {
@@ -594,7 +652,7 @@ export default function Chat() {
                 : 'Message Vortex AI…'
             }
             disabled={busy || limitReached}
-            className="vx-input max-h-40 flex-1 resize-none"
+            className="vx-input max-h-40 flex-1 resize-none overflow-y-auto"
           />
           <button
             type="submit"
