@@ -3,6 +3,7 @@ import { NavLink } from 'react-router-dom';
 import {
   SendHorizonal, KeyRound, Trash2, Plus, MessageSquare, Paperclip, X, Menu,
   Code2, Waves, ImageIcon, Video, LineChart, Search, Shield, Settings,
+  Copy, Check, Pencil, RotateCcw,
 } from 'lucide-react';
 import { compressImage, MAX_IMAGES, validateImage, type AttachedImage } from '@/lib/chat-images';
 import { api } from '@/lib/api';
@@ -13,7 +14,14 @@ import { useQuota } from '@/context/QuotaContext';
 import { CodeBlock, CodeMessageBar, parseFences } from '@/components/CodeBlock';
 import { FLAGS } from '@/lib/flags';
 
-type Msg = { role: 'user' | 'assistant'; content: string; images?: Array<{ name: string; dataUrl: string }>; lane?: string; refused?: boolean };
+type Msg = {
+  id?: string;
+  role: 'user' | 'assistant';
+  content: string;
+  images?: Array<{ name: string; dataUrl: string }>;
+  lane?: string;
+  refused?: boolean;
+};
 type ChatRow = { id: string; title: string; created_at: string };
 
 const SUGGESTIONS = [
@@ -37,64 +45,133 @@ const NAV = [
 
 const FENCE_SPLIT = /```[\s\S]*?```/;
 
-const Bubble = memo(function Bubble({ m, onImage }: { m: Msg; onImage: (src: string) => void }) {
+type BubbleProps = {
+  m: Msg;
+  index: number;
+  copied: boolean;
+  editing: boolean;
+  editText: string;
+  onCopy: (i: number) => void;
+  onStartEdit: (i: number) => void;
+  onEditText: (t: string) => void;
+  onSaveEdit: () => void;
+  onCancelEdit: () => void;
+  onRegen: (i: number) => void;
+};
+
+const Bubble = memo(function Bubble({
+  m, index, copied, editing, editText,
+  onCopy, onStartEdit, onEditText, onSaveEdit, onCancelEdit, onRegen,
+}: BubbleProps) {
   const snippets = FLAGS.CHAT_CODE_BLOCK && m.role === 'assistant' ? parseFences(m.content) : [];
   const waiting = m.role === 'assistant' && !m.content;
+
   return (
-    <div className={`fade-up flex gap-3 ${m.role === 'user' ? 'justify-end' : ''}`}>
-      {m.role === 'assistant' && <VortexLogo size={30} />}
-      <div
-        className={`max-w-[85%] rounded-2xl px-4 py-3 text-sm leading-relaxed sm:max-w-[80%] ${
-          m.role === 'user'
-            ? 'bg-gradient-to-br from-sky-600 to-cyan-600 text-white'
-            : 'vx-card text-slate-200'
-        }`}
-      >
-        {m.images?.length ? (
-          <div className={`mb-2 flex flex-wrap gap-2 ${m.role === 'user' ? 'justify-end' : ''}`}>
-            {m.images.map((im, ii) => (
-              <button key={ii} onClick={() => onImage(im.dataUrl)} className="overflow-hidden rounded-lg border border-white/20">
-                <img src={im.dataUrl} alt={im.name} loading="lazy" decoding="async" className="h-20 w-20 object-cover" />
-              </button>
-            ))}
-          </div>
-        ) : null}
-        {waiting ? (
-          <span className="flex items-center gap-1.5 py-0.5">
-            <span className="typing-dot" />
-            <span className="typing-dot" />
-            <span className="typing-dot" />
-          </span>
-        ) : snippets.length === 0 ? (
-          <span className="whitespace-pre-wrap">{m.content}</span>
-        ) : (
-          <>
-            {m.content.split(FENCE_SPLIT).map((prose, pi) => (
-              <span key={pi}>
-                {prose.trim() && <span className="block whitespace-pre-wrap">{prose.trim()}</span>}
-                {snippets[pi] && <CodeBlock snippet={snippets[pi]} />}
-              </span>
-            ))}
-            <div className="mt-2"><CodeMessageBar snippets={snippets} /></div>
-          </>
-        )}
-        {m.refused ? (
-          <span className="mt-1.5 block text-[11px] text-amber-300/80">
-            Every provider refused this one — send it again to retry.
-          </span>
-        ) : null}
-        {m.lane && m.content ? (
-          <span className="mt-1.5 block text-[10px] uppercase tracking-wide text-slate-500">via {m.lane}</span>
-        ) : null}
+    <div className={`fade-up group flex flex-col gap-1 ${m.role === 'user' ? 'items-end' : 'items-start'}`}>
+      <div className={`flex max-w-[92%] gap-3 sm:max-w-[85%] ${m.role === 'user' ? 'flex-row-reverse' : ''}`}>
+        {m.role === 'assistant' && <VortexLogo size={30} />}
+        <div
+          className={`min-w-0 rounded-2xl px-4 py-3 text-sm leading-relaxed ${
+            m.role === 'user'
+              ? 'bg-gradient-to-br from-sky-600 to-cyan-600 text-white'
+              : 'vx-card text-slate-200'
+          }`}
+        >
+          {m.images?.length ? (
+            <div className={`mb-2 flex flex-wrap gap-2 ${m.role === 'user' ? 'justify-end' : ''}`}>
+              {m.images.map((im, ii) => (
+                <img key={ii} src={im.dataUrl} alt={im.name} loading="lazy" decoding="async" className="h-20 w-20 rounded-lg border border-white/20 object-cover" />
+              ))}
+            </div>
+          ) : null}
+
+          {editing ? (
+            <div className="w-[min(70vw,34rem)]">
+              <textarea
+                autoFocus
+                value={editText}
+                onChange={(e) => onEditText(e.target.value)}
+                rows={Math.min(10, Math.max(3, editText.split('\n').length + 1))}
+                className="w-full resize-y rounded-lg border border-slate-600 bg-slate-900/70 p-2 text-sm text-slate-100 outline-none focus:border-cyan-500"
+              />
+              <div className="mt-2 flex justify-end gap-2">
+                <button type="button" onClick={onCancelEdit} className="vx-btn vx-btn-ghost px-2.5 py-1 text-xs">Cancel</button>
+                <button type="button" onClick={onSaveEdit} disabled={!editText.trim()} className="vx-btn vx-btn-primary px-2.5 py-1 text-xs disabled:opacity-40">
+                  Save &amp; send
+                </button>
+              </div>
+            </div>
+          ) : waiting ? (
+            <span className="flex items-center gap-1.5 py-0.5">
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+              <span className="typing-dot" />
+            </span>
+          ) : snippets.length === 0 ? (
+            <span className="whitespace-pre-wrap break-words">{m.content}</span>
+          ) : (
+            <>
+              {m.content.split(FENCE_SPLIT).map((prose, pi) => (
+                <span key={pi}>
+                  {prose.trim() && <span className="block whitespace-pre-wrap break-words">{prose.trim()}</span>}
+                  {snippets[pi] && <CodeBlock snippet={snippets[pi]} />}
+                </span>
+              ))}
+              <div className="mt-2"><CodeMessageBar snippets={snippets} /></div>
+            </>
+          )}
+
+          {m.refused ? (
+            <span className="mt-1.5 block text-[11px] text-amber-300/80">
+              Every provider refused this one — regenerate or edit to retry.
+            </span>
+          ) : null}
+          {m.lane && m.content ? (
+            <span className="mt-1.5 block text-[10px] uppercase tracking-wide text-slate-500">via {m.lane}</span>
+          ) : null}
+        </div>
       </div>
+
+      {!editing && !waiting && (
+        <div className={`flex items-center gap-1 pl-1 pr-1 text-slate-500 opacity-100 transition-opacity sm:opacity-0 sm:group-hover:opacity-100 ${
+          m.role === 'user' ? 'flex-row-reverse' : ''
+        }`}>
+          <button
+            type="button"
+            onClick={() => onCopy(index)}
+            aria-label={copied ? 'Copied' : 'Copy message'}
+            title={copied ? 'Copied' : 'Copy'}
+            className="grid h-7 w-7 place-items-center rounded hover:bg-slate-800/70 hover:text-slate-200"
+          >
+            {copied ? <Check size={14} className="text-emerald-400" /> : <Copy size={14} />}
+          </button>
+          {m.role === 'user' ? (
+            <button
+              type="button"
+              onClick={() => onStartEdit(index)}
+              aria-label="Edit and resend"
+              title="Edit and resend"
+              className="grid h-7 w-7 place-items-center rounded hover:bg-slate-800/70 hover:text-slate-200"
+            >
+              <Pencil size={14} />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onRegen(index)}
+              aria-label="Regenerate"
+              title="Regenerate"
+              className="grid h-7 w-7 place-items-center rounded hover:bg-slate-800/70 hover:text-slate-200"
+            >
+              <RotateCcw size={14} />
+            </button>
+          )}
+        </div>
+      )}
     </div>
   );
 });
 
-/**
- * One conversation row. Memoised so a streaming answer does not re-render the
- * whole list on every token — that was half the drawer lag.
- */
 const ConvRow = memo(function ConvRow({
   chat, active, onOpen, onDelete, alwaysShowDelete,
 }: {
@@ -141,10 +218,22 @@ export default function Chat() {
   const [dragOver, setDragOver] = useState(false);
   const [drawer, setDrawer] = useState(false);
   const [lightbox, setLightbox] = useState<string | null>(null);
+  const [copied, setCopied] = useState<number | null>(null);
+  const [editing, setEditing] = useState<{ index: number; text: string } | null>(null);
   const fileInput = useRef<HTMLInputElement>(null);
   const textRef = useRef<HTMLTextAreaElement>(null);
   const [chats, setChats] = useState<ChatRow[]>([]);
   const endRef = useRef<HTMLDivElement>(null);
+
+  // Refs so the memoised bubble callbacks can stay identity-stable while the
+  // message list re-renders on every streamed token.
+  const messagesRef = useRef<Msg[]>([]);
+  messagesRef.current = messages;
+  const editingRef = useRef<{ index: number; text: string } | null>(null);
+  editingRef.current = editing;
+  const conversationRef = useRef<string | null>(null);
+  conversationRef.current = conversationId;
+  const sendRef = useRef<(e?: FormEvent, text?: string, base?: Msg[], images?: Msg['images']) => Promise<void>>(async () => {});
 
   const isAdmin = profile?.role === 'admin' &&
     profile?.email?.toLowerCase() === 'pazrochristopher@gmail.com';
@@ -152,10 +241,9 @@ export default function Chat() {
   useEffect(() => () => abortRef.current?.abort(), []);
 
   useEffect(() => {
-    endRef.current?.scrollIntoView({ behavior: 'smooth' });
+    endRef.current?.scrollIntoView({ behavior: 'auto', block: 'end' });
   }, [messages]);
 
-  // Grow the composer with the text instead of scrolling inside one row.
   useEffect(() => {
     const el = textRef.current;
     if (!el) return;
@@ -163,7 +251,6 @@ export default function Chat() {
     el.style.height = `${Math.min(el.scrollHeight, 160)}px`;
   }, [input]);
 
-  // Lock body scroll while the mobile drawer is open.
   useEffect(() => {
     if (!drawer) return;
     const prev = document.body.style.overflow;
@@ -171,7 +258,6 @@ export default function Chat() {
     return () => { document.body.style.overflow = prev; };
   }, [drawer]);
 
-  // Warm connections + a 1-token prewarm call so the first real message is faster.
   useEffect(() => {
     for (const href of ['https://api.groq.com', 'https://generativelanguage.googleapis.com']) {
       const l = document.createElement('link');
@@ -195,8 +281,6 @@ export default function Chat() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
-  // Load the signed-in user's saved conversations (and refresh when the active
-  // chat changes, so a freshly created chat appears in the list).
   useEffect(() => {
     let cancelled = false;
     (async () => {
@@ -219,11 +303,12 @@ export default function Chat() {
     try {
       const token = await getToken();
       if (!token) return;
-      const data = await api<{ messages: Array<{ role: 'user' | 'assistant'; content: string; images?: string[] | null }> }>(
+      const data = await api<{ messages: Array<{ id: string; role: 'user' | 'assistant'; content: string; images?: string[] | null }> }>(
         `/api/vx/chats/${id}/messages`,
         { method: 'GET', token },
       );
       setMessages((data.messages ?? []).map((m) => ({
+        id: m.id,
         role: m.role,
         content: m.content,
         ...(Array.isArray(m.images) && m.images.length
@@ -242,6 +327,7 @@ export default function Chat() {
     setMessages([]);
     setConversationId(null);
     setError(null);
+    setEditing(null);
   }
 
   const openFromDrawer = useCallback((id: string) => {
@@ -255,11 +341,71 @@ export default function Chat() {
       if (!token) return;
       await api(`/api/vx/chats/${id}`, { method: 'DELETE', token });
       setChats((list) => list.filter((c) => c.id !== id));
-      if (conversationId === id) newChat();
+      if (conversationRef.current === id) newChat();
     } catch {
       setError('Could not delete that conversation.');
     }
-  }, [getToken, conversationId]);
+  }, [getToken]);
+
+  const copyMessage = useCallback(async (i: number) => {
+    const text = messagesRef.current[i]?.content ?? '';
+    if (!text) return;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopied(i);
+      window.setTimeout(() => setCopied((c) => (c === i ? null : c)), 1400);
+    } catch {
+      setError('Could not reach the clipboard — long-press the text instead.');
+    }
+  }, []);
+
+  const startEdit = useCallback((i: number) => {
+    const m = messagesRef.current[i];
+    if (!m || m.role !== 'user') return;
+    setEditing({ index: i, text: m.content });
+  }, []);
+
+  const editText = useCallback((t: string) => {
+    setEditing((e) => (e ? { ...e, text: t } : e));
+  }, []);
+
+  const cancelEdit = useCallback(() => setEditing(null), []);
+
+  /** Delete that message and everything after it on the server, so a reload
+   *  does not show the branch that was thrown away. */
+  const truncateServer = useCallback(async (fromId?: string) => {
+    const chatId = conversationRef.current;
+    if (!fromId || !chatId) return;
+    try {
+      const token = await getToken();
+      if (!token) return;
+      await api(`/api/vx/chats/${chatId}/messages?from=${fromId}`, { method: 'DELETE', token });
+    } catch { /* best effort — the screen is already correct */ }
+  }, [getToken]);
+
+  const saveEdit = useCallback(async () => {
+    const cur = editingRef.current;
+    if (!cur) return;
+    const text = cur.text.trim();
+    if (!text) return;
+    const arr = messagesRef.current;
+    const cut = arr[cur.index];
+    const base = arr.slice(0, cur.index);
+    setEditing(null);
+    setMessages(base);
+    await truncateServer(cut?.id);
+    await sendRef.current(undefined, text, base, cut?.images);
+  }, [truncateServer]);
+
+  const regenerate = useCallback(async (i: number) => {
+    const arr = messagesRef.current;
+    const userMsg = arr[i - 1];
+    if (!userMsg || userMsg.role !== 'user') return;
+    const base = arr.slice(0, i - 1);
+    setMessages(base);
+    await truncateServer(userMsg.id);
+    await sendRef.current(undefined, userMsg.content, base, userMsg.images);
+  }, [truncateServer]);
 
   async function attachFiles(files: FileList | File[] | null) {
     if (!files || !files.length) return;
@@ -280,7 +426,6 @@ export default function Chat() {
     }
   }
 
-  /** Replace the trailing assistant bubble with final text. */
   function settle(text: string, lane?: string, refused?: boolean) {
     setMessages((m) => {
       const next = [...m];
@@ -290,7 +435,6 @@ export default function Chat() {
     });
   }
 
-  /** Drop the empty assistant placeholder, keep the user's turn on screen. */
   function dropPlaceholder() {
     setMessages((m) => {
       const next = [...m];
@@ -299,20 +443,22 @@ export default function Chat() {
     });
   }
 
-  async function send(e?: FormEvent, text?: string) {
+  async function send(e?: FormEvent, text?: string, base?: Msg[], imagesOverride?: Msg['images']) {
     e?.preventDefault();
     const typed = (text ?? input).trim();
-    const content = typed || (attached.length ? 'Describe this image.' : '');
-    if ((!content && attached.length === 0) || busy) return;
+    const carried = imagesOverride ?? attached;
+    const content = typed || (carried.length ? 'Describe this image.' : '');
+    if ((!content && carried.length === 0) || busy) return;
     abortRef.current?.abort();
     setInput('');
     setError(null);
+    setEditing(null);
     setBusy(true);
 
-    const images = attached.map((a) => ({ name: a.name, dataUrl: a.dataUrl }));
-    const nextMessages: Msg[] = [...messages, { role: 'user', content, images }];
+    const images = carried.map((a) => ({ name: a.name, dataUrl: a.dataUrl }));
+    const nextMessages: Msg[] = [...(base ?? messages), { role: 'user', content, images }];
     setMessages(nextMessages);
-    setAttached([]);
+    if (!imagesOverride) setAttached([]);
     quota.consume();
 
     let token: string | null = null;
@@ -324,7 +470,6 @@ export default function Chat() {
       token = await getToken();
       if (!token) throw new Error('Please sign in to chat.');
 
-      // Ensure a chat row exists (persisted history)
       if (!chatId) {
         const chat = await api<{ id: string }>('/api/vx/chats', {
           method: 'POST',
@@ -334,11 +479,24 @@ export default function Chat() {
         chatId = chat.id;
         setConversationId(chatId);
       }
-      await api(`/api/vx/chats/${chatId}/messages`, {
-        method: 'POST',
-        token,
-        body: JSON.stringify({ role: 'user', content, images: images.map((im) => im.dataUrl) }),
-      });
+
+      // Persisting the user turn is best-effort: losing it must not abort a send.
+      try {
+        const savedUser = await api<{ id: string }>(`/api/vx/chats/${chatId}/messages`, {
+          method: 'POST',
+          token,
+          body: JSON.stringify({ role: 'user', content, images: images.map((im) => im.dataUrl) }),
+        });
+        if (savedUser?.id) {
+          setMessages((prev) => {
+            const next = [...prev];
+            for (let i = next.length - 1; i >= 0; i -= 1) {
+              if (next[i].role === 'user' && !next[i].id) { next[i] = { ...next[i], id: savedUser.id }; break; }
+            }
+            return next;
+          });
+        }
+      } catch { /* keep going */ }
 
       const controller = new AbortController();
       abortRef.current = controller;
@@ -347,14 +505,11 @@ export default function Chat() {
         headers: { 'Content-Type': 'application/json', Authorization: `Bearer ${token}` },
         body: JSON.stringify({
           stream: true,
-          // Only the newest turn carries image payloads — resending old ones
-          // bloats the request and pushes providers over their body limits.
           messages: nextMessages.slice(-20).map((m, i, arr) => ({
             role: m.role,
             content: m.content,
             ...(i === arr.length - 1 && m.images?.length ? { images: m.images.map((im) => im.dataUrl) } : {}),
           })),
-          // No model pinned on purpose: the server walks its own ladder per lane.
         }),
         signal: controller.signal,
       });
@@ -391,7 +546,6 @@ export default function Chat() {
           return next;
         });
       };
-      // seed an empty assistant bubble that streams into place
       setMessages((m) => [...m, { role: 'assistant', content: '' }]);
       if (reader) {
         for (;;) {
@@ -416,8 +570,7 @@ export default function Chat() {
         streamed = data?.choices?.[0]?.message?.content ?? '';
       }
       if (raf) cancelAnimationFrame(raf);
-      // A refusal carries the "Here you go:" prefill it never used — drop it so
-      // the bubble doesn't read "Here you go: I'm sorry".
+      // A refusal carries the "Here you go:" prefill it never used.
       const reply = refused ? streamed.replace(/^here you go:?\s*/i, '') : streamed;
 
       if (!reply.trim()) {
@@ -426,30 +579,35 @@ export default function Chat() {
       }
 
       settle(reply, lane, refused);
-      // A refusal is not worth one of the user's 200 messages.
       if (refused) quota.rollback();
-      await api(`/api/vx/chats/${chatId}/messages`, {
-        method: 'POST',
-        token,
-        body: JSON.stringify({ role: 'assistant', content: reply }),
-      });
-      await refreshProfile();
+
+      // Saving the answer is best-effort too — a token that expires mid-stream
+      // used to paint "Authentication required" under a perfectly good reply.
+      try {
+        const savedAssistant = await api<{ id: string }>(`/api/vx/chats/${chatId}/messages`, {
+          method: 'POST',
+          token,
+          body: JSON.stringify({ role: 'assistant', content: reply }),
+        });
+        if (savedAssistant?.id) {
+          setMessages((prev) => {
+            const next = [...prev];
+            const last = next[next.length - 1];
+            if (last?.role === 'assistant') next[next.length - 1] = { ...last, id: savedAssistant.id };
+            return next;
+          });
+        }
+      } catch { /* keep the answer on screen */ }
+
+      try { await refreshProfile(); } catch { /* counters refresh on next load */ }
     } catch (err) {
       const status = (err as { status?: number }).status;
       const aborted = (err as Error)?.name === 'AbortError';
       const partial = streamed.trim();
 
       if (aborted) {
-        // Superseded by a newer send: keep whatever already arrived.
         if (partial) settle(partial, lane);
         else dropPlaceholder();
-        if (chatId && token && partial) {
-          void api(`/api/vx/chats/${chatId}/messages`, {
-            method: 'POST',
-            token,
-            body: JSON.stringify({ role: 'assistant', content: partial }),
-          }).catch(() => {});
-        }
         quota.rollback();
         return;
       }
@@ -472,15 +630,12 @@ export default function Chat() {
     }
   }
 
+  sendRef.current = send;
+
   const limitReached = !quota.unlimited && quota.remaining <= 0;
 
   return (
     <div className="flex h-[100dvh] md:h-screen">
-      {/* Mobile drawer: nav on top, conversations below. The shell bar stands
-          down on this page, so this panel is the only route to the rest of the
-          app on a phone. Always mounted, animated with transform, and the state
-          flip is NOT wrapped in startTransition — a transition is low priority
-          and queues behind the streaming token updates. */}
       <div
         className={`fixed inset-0 z-50 md:hidden ${drawer ? '' : 'pointer-events-none'}`}
         aria-hidden={!drawer}
@@ -617,7 +772,7 @@ export default function Chat() {
             onClick={() => setShowKeyModal(true)}
             className="vx-btn vx-btn-ghost px-2.5 py-1.5 text-xs sm:px-3"
           >
-            <KeyRound size={14} /> <span className="hidden sm:inline">Groq key</span>
+            <KeyRound size={14} /> <span className="hidden sm:inline">API keys</span>
           </button>
           <button
             onClick={newChat}
@@ -634,6 +789,9 @@ export default function Chat() {
             <div className="fade-up py-10 text-center">
               <VortexLogo size={56} />
               <h2 className="mt-4 text-xl font-semibold">How can I help you today?</h2>
+              <p className="mx-auto mt-2 max-w-md text-xs text-slate-500">
+                Describe a project and you get a numbered build plan, complete files, and how to run it.
+              </p>
               <div className="mx-auto mt-8 grid max-w-xl gap-3 sm:grid-cols-2">
                 {SUGGESTIONS.map((s) => (
                   <button
@@ -649,7 +807,20 @@ export default function Chat() {
           )}
 
           {messages.map((m, i) => (
-            <Bubble key={i} m={m} onImage={setLightbox} />
+            <Bubble
+              key={m.id ?? i}
+              m={m}
+              index={i}
+              copied={copied === i}
+              editing={editing?.index === i}
+              editText={editing?.text ?? ''}
+              onCopy={copyMessage}
+              onStartEdit={startEdit}
+              onEditText={editText}
+              onSaveEdit={saveEdit}
+              onCancelEdit={cancelEdit}
+              onRegen={regenerate}
+            />
           ))}
 
           {error && (
@@ -701,8 +872,6 @@ export default function Chat() {
             ))}
           </div>
         )}
-        {/* pr-14 on mobile keeps the send button clear of the app-level theme
-            toggle that floats at the bottom-right corner. */}
         <div className="mx-auto flex max-w-3xl items-end gap-2 pr-14 md:pr-0">
           <input
             ref={fileInput}
@@ -736,7 +905,7 @@ export default function Chat() {
             }}
             placeholder={
               limitReached
-                ? 'Daily limit reached — add your Groq key or come back tomorrow'
+                ? 'Daily limit reached — add your own key or come back tomorrow'
                 : 'Message Vortex AI…'
             }
             disabled={busy || limitReached}
